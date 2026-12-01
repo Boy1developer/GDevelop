@@ -32,6 +32,148 @@ namespace gdjs {
     3: [1, 0],
   };
 
+  /**
+   * Draw a source image into an offscreen canvas using 9-slice (panel sprite)
+   * scaling: corners keep their source size, edges stretch on one axis and the
+   * center stretches on both. This mirrors the editor renderer implementation
+   * in `Extensions/3D/JsExtension.js`.
+   *
+   * Default width/height are used as a fallback face size when a dimension is
+   * 0, as there is no rendered size to derive the canvas resolution from.
+   */
+  const drawPanelSpriteFaceToCanvas = (
+    image: HTMLImageElement | HTMLCanvasElement,
+    width: number,
+    height: number,
+    settings: gdjs.Cube3DPanelSpriteFaceSettings,
+    smooth: boolean
+  ): HTMLCanvasElement | null => {
+    if (!image) return null;
+    const srcWidth = (image as HTMLImageElement).naturalWidth || image.width;
+    const srcHeight = (image as HTMLImageElement).naturalHeight || image.height;
+    if (!srcWidth || !srcHeight) return null;
+
+    const targetWidth = width > 0 ? width : settings.defaultWidth;
+    const targetHeight = height > 0 ? height : settings.defaultHeight;
+    const canvasWidth = Math.max(1, Math.round(targetWidth));
+    const canvasHeight = Math.max(1, Math.round(targetHeight));
+
+    // Clamp the margins to the source image so every region is valid.
+    const left = Math.max(0, Math.min(settings.leftMargin, srcWidth));
+    const right = Math.max(0, Math.min(settings.rightMargin, srcWidth - left));
+    const top = Math.max(0, Math.min(settings.topMargin, srcHeight));
+    const bottom = Math.max(
+      0,
+      Math.min(settings.bottomMargin, srcHeight - top)
+    );
+
+    // Shrink borders proportionally when the face is smaller than them
+    // (same behaviour as the Panel Sprite object).
+    let dstLeft = left;
+    let dstRight = right;
+    if (canvasWidth - left - right < 0 && left + right > 0) {
+      dstLeft = (canvasWidth * left) / (left + right);
+      dstRight = canvasWidth - dstLeft;
+    }
+    let dstTop = top;
+    let dstBottom = bottom;
+    if (canvasHeight - top - bottom < 0 && top + bottom > 0) {
+      dstTop = (canvasHeight * top) / (top + bottom);
+      dstBottom = canvasHeight - dstTop;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = canvasWidth;
+    canvas.height = canvasHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.imageSmoothingEnabled = smooth;
+
+    const draw = (
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number
+    ) => {
+      if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+      context.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+    };
+
+    const centerWidth = canvasWidth - dstLeft - dstRight;
+    const centerHeight = canvasHeight - dstTop - dstBottom;
+    const srcCenterWidth = srcWidth - left - right;
+    const srcCenterHeight = srcHeight - top - bottom;
+    const srcRightX = srcWidth - right;
+    const srcBottomY = srcHeight - bottom;
+    const dstRightX = canvasWidth - dstRight;
+    const dstBottomY = canvasHeight - dstBottom;
+
+    draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
+    draw(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop);
+    draw(srcRightX, 0, right, top, dstRightX, 0, dstRight, dstTop);
+    draw(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight);
+    draw(
+      left,
+      top,
+      srcCenterWidth,
+      srcCenterHeight,
+      dstLeft,
+      dstTop,
+      centerWidth,
+      centerHeight
+    );
+    draw(
+      srcRightX,
+      top,
+      right,
+      srcCenterHeight,
+      dstRightX,
+      dstTop,
+      dstRight,
+      centerHeight
+    );
+    draw(0, srcBottomY, left, bottom, 0, dstBottomY, dstLeft, dstBottom);
+    draw(
+      left,
+      srcBottomY,
+      srcCenterWidth,
+      bottom,
+      dstLeft,
+      dstBottomY,
+      centerWidth,
+      dstBottom
+    );
+    draw(
+      srcRightX,
+      srcBottomY,
+      right,
+      bottom,
+      dstRightX,
+      dstBottomY,
+      dstRight,
+      dstBottom
+    );
+
+    return canvas;
+  };
+
+  /** front/back: width x height, left/right: depth x height, top/bottom: width x depth. */
+  const getFaceSizeFromObject = (
+    runtimeObject: gdjs.Cube3DRuntimeObject,
+    faceIndex: integer
+  ): [number, number] => {
+    const x = Math.abs(runtimeObject.getWidth());
+    const y = Math.abs(runtimeObject.getHeight());
+    const z = Math.abs(runtimeObject.getDepth());
+    if (faceIndex === 2 || faceIndex === 3) return [z, y];
+    if (faceIndex === 4 || faceIndex === 5) return [x, z];
+    return [x, y];
+  };
+
   let transparentMaterial: THREE.MeshBasicMaterial;
   const getTransparentMaterial = () => {
     if (!transparentMaterial)
@@ -48,43 +190,104 @@ namespace gdjs {
 
   const getFaceMaterial = (
     runtimeObject: gdjs.Cube3DRuntimeObject,
-    faceIndex: integer
+    faceIndex: integer,
+    faceWidth: number,
+    faceHeight: number,
+    generatedTextures: Array<THREE.CanvasTexture | null>
   ) => {
+    // Always release a previously generated texture, even when the face
+    // becomes hidden or panel sprite is turned off.
+    if (generatedTextures[faceIndex]) {
+      generatedTextures[faceIndex]!.dispose();
+      generatedTextures[faceIndex] = null;
+    }
+
     if (!runtimeObject.isFaceAtIndexVisible(faceIndex))
       return getTransparentMaterial();
 
-    return runtimeObject
+    const imageManager = runtimeObject
       .getInstanceContainer()
       .getGame()
-      .getImageManager()
-      .getThreeMaterial(runtimeObject.getFaceAtIndexResourceName(faceIndex), {
-        useTransparentTexture: runtimeObject.shouldUseTransparentTexture(),
-        forceBasicMaterial:
-          runtimeObject._materialType ===
-          gdjs.Cube3DRuntimeObject.MaterialType.Basic,
-        vertexColors: true,
-      });
+      .getImageManager();
+    const resourceName = runtimeObject.getFaceAtIndexResourceName(faceIndex);
+    const material = imageManager.getThreeMaterial(resourceName, {
+      useTransparentTexture: runtimeObject.shouldUseTransparentTexture(),
+      forceBasicMaterial:
+        runtimeObject._materialType ===
+        gdjs.Cube3DRuntimeObject.MaterialType.Basic,
+      vertexColors: true,
+    });
+
+    if (!runtimeObject.isPanelSpriteEnabledOnFaceAtIndex(faceIndex)) {
+      return material;
+    }
+
+    const textureMaterial = material as THREE.MeshBasicMaterial;
+    const image = textureMaterial.map
+      ? (textureMaterial.map.image as HTMLImageElement)
+      : null;
+    if (!image) return material;
+    const smooth =
+      imageManager.getPIXITexture(resourceName).baseTexture.scaleMode !==
+      PIXI.SCALE_MODES.NEAREST;
+    const canvas = drawPanelSpriteFaceToCanvas(
+      image,
+      faceWidth,
+      faceHeight,
+      runtimeObject.getPanelSpriteFaceSettingsAtIndex(faceIndex),
+      smooth
+    );
+    if (!canvas) return material;
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+    texture.minFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+    texture.needsUpdate = true;
+    generatedTextures[faceIndex] = texture;
+
+    const panelMaterial = material.clone() as THREE.MeshBasicMaterial;
+    panelMaterial.map = texture;
+    return panelMaterial;
   };
 
   class Cube3DRuntimeObjectPixiRenderer extends gdjs.RuntimeObject3DRenderer {
     private _cube3DRuntimeObject: gdjs.Cube3DRuntimeObject;
     private _boxMesh: THREE.Mesh;
+    private _panelSpriteTextures: Array<THREE.CanvasTexture | null>;
 
     constructor(
       runtimeObject: gdjs.Cube3DRuntimeObject,
       instanceContainer: gdjs.RuntimeInstanceContainer
     ) {
       const geometry = new THREE.BoxGeometry(1, 1, 1);
+      const panelSpriteTextures: Array<THREE.CanvasTexture | null> = new Array(
+        6
+      ).fill(null);
 
       const materials: THREE.Material[] = new Array(6)
         .fill(0)
-        .map((_, index) =>
-          getFaceMaterial(runtimeObject, materialIndexToFaceIndex[index])
-        );
+        .map((_, index) => {
+          const faceIndex = materialIndexToFaceIndex[index];
+          const [faceWidth, faceHeight] = getFaceSizeFromObject(
+            runtimeObject,
+            faceIndex
+          );
+          return getFaceMaterial(
+            runtimeObject,
+            faceIndex,
+            faceWidth,
+            faceHeight,
+            panelSpriteTextures
+          );
+        });
       const boxMesh = new THREE.Mesh(geometry, materials);
 
       super(runtimeObject, instanceContainer, boxMesh);
       this._boxMesh = boxMesh;
+      this._panelSpriteTextures = panelSpriteTextures;
       this._cube3DRuntimeObject = runtimeObject;
 
       boxMesh.receiveShadow = this._cube3DRuntimeObject._isReceivingShadow;
@@ -127,18 +330,50 @@ namespace gdjs {
       const materialIndex = faceIndexToMaterialIndex[faceIndex];
       if (materialIndex === undefined) return;
 
+      const [faceWidth, faceHeight] = this._getFaceSize(faceIndex);
       this._boxMesh.material[materialIndex] = getFaceMaterial(
         this._cube3DRuntimeObject,
-        faceIndex
+        faceIndex,
+        faceWidth,
+        faceHeight,
+        this._panelSpriteTextures
       );
       if (this._cube3DRuntimeObject.isFaceAtIndexVisible(faceIndex)) {
         this.updateTextureUvMapping(faceIndex);
       }
     }
 
+    /** front/back: width x height, left/right: depth x height, top/bottom: width x depth. */
+    private _getFaceSize(faceIndex: integer): [number, number] {
+      const x = Math.abs(this._boxMesh.scale.x);
+      const y = Math.abs(this._boxMesh.scale.y);
+      const z = Math.abs(this._boxMesh.scale.z);
+      if (faceIndex === 2 || faceIndex === 3) return [z, y];
+      if (faceIndex === 4 || faceIndex === 5) return [x, z];
+      return [x, y];
+    }
+
     updateSize(): void {
       super.updateSize();
+      // The 9-slice canvases must be regenerated when the face sizes change.
+      for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
+        if (
+          this._cube3DRuntimeObject.isPanelSpriteEnabledOnFaceAtIndex(faceIndex)
+        ) {
+          this.updateFace(faceIndex);
+        }
+      }
       this.updateTextureUvMapping();
+    }
+
+    /** Release the canvases generated for panel sprite faces. */
+    dispose(): void {
+      for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
+        if (this._panelSpriteTextures[faceIndex]) {
+          this._panelSpriteTextures[faceIndex]!.dispose();
+          this._panelSpriteTextures[faceIndex] = null;
+        }
+      }
     }
 
     /**

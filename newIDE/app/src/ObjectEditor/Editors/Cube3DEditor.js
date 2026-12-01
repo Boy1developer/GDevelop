@@ -80,6 +80,21 @@ const facesProperties = [
   },
 ];
 
+const panelSpriteFields = [
+  { suffix: 'TopMargin', label: <Trans>Top margin</Trans> },
+  { suffix: 'BottomMargin', label: <Trans>Bottom margin</Trans> },
+  { suffix: 'LeftMargin', label: <Trans>Left margin</Trans> },
+  { suffix: 'RightMargin', label: <Trans>Right margin</Trans> },
+  {
+    suffix: 'DefaultWidth',
+    label: <Trans>Default width (in pixels)</Trans>,
+  },
+  {
+    suffix: 'DefaultHeight',
+    label: <Trans>Default height (in pixels)</Trans>,
+  },
+];
+
 const Cube3DEditor = ({
   objectConfiguration,
   project,
@@ -327,7 +342,52 @@ const Cube3DEditor = ({
                 }}
                 id={`cube3d-object-${faceProperty.resourceRepeatProperty}`}
               />
+              <Checkbox
+                checked={
+                  properties
+                    .get(faceProperty.id + 'PanelSpriteEnabled')
+                    .getValue() === 'true'
+                }
+                label={<Trans>Panel sprite</Trans>}
+                onCheck={(_, value) => {
+                  onChangeProperty(
+                    faceProperty.id + 'PanelSpriteEnabled',
+                    value ? '1' : '0'
+                  );
+                }}
+                id={`cube3d-object-${faceProperty.id}PanelSpriteEnabled`}
+              />
             </ColumnStackLayout>
+            {properties
+              .get(faceProperty.id + 'PanelSpriteEnabled')
+              .getValue() === 'true' && (
+              <ResponsiveLineStackLayout
+                expand
+                noColumnMargin
+                noResponsiveLandscape
+              >
+                {panelSpriteFields.map(field => {
+                  const propertyName =
+                    faceProperty.id + 'PanelSprite' + field.suffix;
+                  return (
+                    <Column noMargin expand key={field.suffix}>
+                      <SemiControlledTextField
+                        commitOnBlur
+                        floatingLabelFixed
+                        fullWidth
+                        type="number"
+                        floatingLabelText={field.label}
+                        onChange={value =>
+                          onChangeProperty(propertyName, value)
+                        }
+                        value={properties.get(propertyName).getValue()}
+                        id={`cube3d-object-${propertyName}`}
+                      />
+                    </Column>
+                  );
+                })}
+              </ResponsiveLineStackLayout>
+            )}
             <ResourceSelectorWithThumbnail
               project={project}
               resourceKind="image"

@@ -32,9 +32,57 @@ namespace gdjs {
       isCastingShadow: boolean;
       isReceivingShadow: boolean;
       materialType: 'Basic' | 'StandardWithoutMetalness';
-    };
+    } & Cube3DPanelSpriteProperties;
   }
   type FaceName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+
+  type Cube3DPanelSpriteNumberSuffix =
+    | 'TopMargin'
+    | 'BottomMargin'
+    | 'LeftMargin'
+    | 'RightMargin'
+    | 'DefaultWidth'
+    | 'DefaultHeight';
+  type Cube3DPanelSpriteProperties = {
+    [K in FaceName as `${K}FacePanelSpriteEnabled`]?: boolean;
+  } & {
+    [K in FaceName as `${K}FacePanelSprite${Cube3DPanelSpriteNumberSuffix}`]?: number;
+  };
+
+  /** 9-slice settings of a face, with defaults already applied. */
+  export interface Cube3DPanelSpriteFaceSettings {
+    topMargin: number;
+    bottomMargin: number;
+    leftMargin: number;
+    rightMargin: number;
+    defaultWidth: number;
+    defaultHeight: number;
+  }
+
+  /** Read the panel sprite settings of a face, handling missing fields in old projects. */
+  const readPanelSpriteFaceSettings = (
+    content: Cube3DObjectData['content'],
+    faceName: FaceName
+  ): gdjs.Cube3DPanelSpriteFaceSettings => {
+    const prefix = faceName + 'FacePanelSprite';
+    const readNumber = (
+      suffix: Cube3DPanelSpriteNumberSuffix,
+      fallback: number
+    ): number => {
+      const value = content[`${prefix}${suffix}`];
+      return typeof value === 'number' && !isNaN(value) ? value : fallback;
+    };
+    return {
+      topMargin: readNumber('TopMargin', 0),
+      bottomMargin: readNumber('BottomMargin', 0),
+      leftMargin: readNumber('LeftMargin', 0),
+      rightMargin: readNumber('RightMargin', 0),
+      // Default width/height are used as a fallback face size when a face
+      // dimension is 0 (see the renderer).
+      defaultWidth: readNumber('DefaultWidth', 32),
+      defaultHeight: readNumber('DefaultHeight', 32),
+    };
+  };
   const faceNameToBitmaskIndex = {
     front: 0,
     back: 1,
@@ -43,6 +91,14 @@ namespace gdjs {
     top: 4,
     bottom: 5,
   };
+  const faceNames: FaceName[] = [
+    'front',
+    'back',
+    'left',
+    'right',
+    'top',
+    'bottom',
+  ];
 
   type Cube3DObjectNetworkSyncDataType = {
     fo: 'Y' | 'Z';
@@ -53,6 +109,8 @@ namespace gdjs {
     frn: [string, string, string, string, string, string];
     mt: number;
     tint: string;
+    psfb?: integer;
+    pss?: gdjs.Cube3DPanelSpriteFaceSettings[];
   };
 
   type Cube3DObjectNetworkSyncData = Object3DNetworkSyncData &
@@ -70,6 +128,8 @@ namespace gdjs {
     // `_rotationZ` is `angle` from `gdjs.RuntimeObject`.
     private _visibleFacesBitmask: integer;
     private _textureRepeatFacesBitmask: integer;
+    private _panelSpriteFacesBitmask: integer;
+    private _panelSpriteFaceSettings: gdjs.Cube3DPanelSpriteFaceSettings[];
     private _tileScale: number;
     private _faceResourceNames: [
       string,
@@ -121,6 +181,23 @@ namespace gdjs {
       if (objectData.content.bottomFaceResourceRepeat)
         this._textureRepeatFacesBitmask |=
           1 << faceNameToBitmaskIndex['bottom'];
+
+      // Panel sprite settings, independent for each face. Missing fields in
+      // old projects are read with their defaults.
+      this._panelSpriteFacesBitmask = 0;
+      this._panelSpriteFaceSettings = [];
+      for (const faceName of faceNames) {
+        const faceIndex = faceNameToBitmaskIndex[faceName];
+        this._panelSpriteFaceSettings.push(
+          readPanelSpriteFaceSettings(objectData.content, faceName)
+        );
+        if (objectData.content[`${faceName}FacePanelSpriteEnabled`]) {
+          this._panelSpriteFacesBitmask |= 1 << faceIndex;
+          // Panel sprite wins over tiling if both are set in corrupted data.
+          this._textureRepeatFacesBitmask &= ~(1 << faceIndex);
+        }
+      }
+
       this._tileScale = objectData.content.tileScale || 1;
       this._backFaceUpThroughWhichAxisRotation =
         objectData.content.backFaceUpThroughWhichAxisRotation || 'X';
@@ -190,9 +267,46 @@ namespace gdjs {
 
       if (enable) {
         this._textureRepeatFacesBitmask |= 1 << faceIndex;
+        // "Tile" and "Panel sprite" are mutually exclusive on a face.
+        this._panelSpriteFacesBitmask &= ~(1 << faceIndex);
       } else {
         this._textureRepeatFacesBitmask &= ~(1 << faceIndex);
       }
+      this._renderer.updateFace(faceIndex);
+    }
+
+    /**
+     * Enables or disables 9-slice (panel sprite) rendering of a face.
+     * Enabling it disables tiling on that face (and vice versa).
+     */
+    setPanelSpriteEnabledOnFace(faceName: FaceName, enable: boolean): void {
+      const faceIndex = faceNameToBitmaskIndex[faceName];
+      if (faceIndex === undefined) {
+        return;
+      }
+      if (enable === this.isPanelSpriteEnabledOnFaceAtIndex(faceIndex)) {
+        return;
+      }
+
+      if (enable) {
+        this._panelSpriteFacesBitmask |= 1 << faceIndex;
+        this._textureRepeatFacesBitmask &= ~(1 << faceIndex);
+      } else {
+        this._panelSpriteFacesBitmask &= ~(1 << faceIndex);
+      }
+      this._renderer.updateFace(faceIndex);
+    }
+
+    /** @internal */
+    setPanelSpriteFaceSettings(
+      faceName: FaceName,
+      settings: gdjs.Cube3DPanelSpriteFaceSettings
+    ): void {
+      const faceIndex = faceNameToBitmaskIndex[faceName];
+      if (faceIndex === undefined) {
+        return;
+      }
+      this._panelSpriteFaceSettings[faceIndex] = settings;
       this._renderer.updateFace(faceIndex);
     }
 
@@ -212,7 +326,21 @@ namespace gdjs {
 
     /** @internal */
     shouldRepeatTextureOnFaceAtIndex(faceIndex): boolean {
+      // Panel sprite wins over tiling when both are set in corrupted data.
+      if (this.isPanelSpriteEnabledOnFaceAtIndex(faceIndex)) return false;
       return (this._textureRepeatFacesBitmask & (1 << faceIndex)) !== 0;
+    }
+
+    /** @internal */
+    isPanelSpriteEnabledOnFaceAtIndex(faceIndex: integer): boolean {
+      return (this._panelSpriteFacesBitmask & (1 << faceIndex)) !== 0;
+    }
+
+    /** @internal */
+    getPanelSpriteFaceSettingsAtIndex(
+      faceIndex: integer
+    ): gdjs.Cube3DPanelSpriteFaceSettings {
+      return this._panelSpriteFaceSettings[faceIndex];
     }
 
     setFaceResourceName(faceName: FaceName, resourceName: string): void {
@@ -442,6 +570,34 @@ namespace gdjs {
           newObjectData.content.bottomFaceResourceRepeat || false
         );
       }
+
+      // Panel sprite settings (enabled flag and 9-slice values) per face.
+      for (const faceName of faceNames) {
+        const prefix = `${faceName}FacePanelSpriteEnabled`;
+        const oldEnabled = !!oldObjectData.content[prefix];
+        const newEnabled = !!newObjectData.content[prefix];
+        if (oldEnabled !== newEnabled) {
+          this.setPanelSpriteEnabledOnFace(faceName, newEnabled);
+        }
+        const oldSettings = readPanelSpriteFaceSettings(
+          oldObjectData.content,
+          faceName
+        );
+        const newSettings = readPanelSpriteFaceSettings(
+          newObjectData.content,
+          faceName
+        );
+        if (
+          (
+            Object.keys(newSettings) as Array<
+              keyof gdjs.Cube3DPanelSpriteFaceSettings
+            >
+          ).some(key => newSettings[key] !== oldSettings[key])
+        ) {
+          this.setPanelSpriteFaceSettings(faceName, newSettings);
+        }
+      }
+
       if (
         oldObjectData.content.backFaceUpThroughWhichAxisRotation !==
         newObjectData.content.backFaceUpThroughWhichAxisRotation
@@ -494,6 +650,8 @@ namespace gdjs {
         ts: this._tileScale,
         frn: this._faceResourceNames,
         tint: this._tint,
+        psfb: this._panelSpriteFacesBitmask,
+        pss: this._panelSpriteFaceSettings,
       };
     }
 
@@ -534,6 +692,24 @@ namespace gdjs {
           }
         }
       }
+      if (networkSyncData.psfb !== undefined) {
+        if (this._panelSpriteFacesBitmask !== networkSyncData.psfb) {
+          this._panelSpriteFacesBitmask = networkSyncData.psfb;
+          for (let i = 0; i < this._faceResourceNames.length; i++) {
+            // Keep tile and panel sprite mutually exclusive.
+            if (this.isPanelSpriteEnabledOnFaceAtIndex(i)) {
+              this._textureRepeatFacesBitmask &= ~(1 << i);
+            }
+            this._renderer.updateFace(i);
+          }
+        }
+      }
+      if (networkSyncData.pss !== undefined) {
+        this._panelSpriteFaceSettings = networkSyncData.pss;
+        for (let i = 0; i < this._faceResourceNames.length; i++) {
+          this._renderer.updateFace(i);
+        }
+      }
       if (networkSyncData.ts !== undefined) {
         this.setTileScale(networkSyncData.ts);
       }
@@ -564,6 +740,11 @@ namespace gdjs {
      */
     shouldUseTransparentTexture(): boolean {
       return this._shouldUseTransparentTexture;
+    }
+
+    onDestroyed(): void {
+      super.onDestroyed();
+      this._renderer.dispose();
     }
 
     _convertMaterialType(

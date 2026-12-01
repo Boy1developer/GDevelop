@@ -13,6 +13,168 @@
  * More information on https://github.com/4ian/GDevelop/blob/master/newIDE/README-extensions.md
  */
 
+/** The faces of a 3D box, in the order used by the runtime object. */
+const cube3DFaceNames = [
+  'front',
+  'back',
+  'left',
+  'right',
+  'top',
+  'bottom',
+];
+
+/** Suffixes of the numeric panel sprite properties of a face. */
+const cube3DPanelSpriteNumberSuffixes = [
+  'TopMargin',
+  'BottomMargin',
+  'LeftMargin',
+  'RightMargin',
+  'DefaultWidth',
+  'DefaultHeight',
+];
+
+/**
+ * Draw a source image into an offscreen canvas using 9-slice (panel sprite)
+ * scaling, so that the corners keep their original size while the edges and
+ * the center are stretched.
+ *
+ * `defaultWidth` / `defaultHeight` are used as a fallback for the target size
+ * when a dimension is 0 (see the runtime renderer for the same decision).
+ *
+ * @param {HTMLImageElement} image The source image of the face.
+ * @param {number} width The target width of the face, in pixels.
+ * @param {number} height The target height of the face, in pixels.
+ * @param {{ topMargin: number, bottomMargin: number, leftMargin: number, rightMargin: number, defaultWidth: number, defaultHeight: number }} settings
+ * @param {boolean} smooth Whether the image should be smoothed when scaled.
+ * @returns {HTMLCanvasElement | null}
+ */
+const drawPanelSpriteFaceToCanvas = (
+  image,
+  width,
+  height,
+  settings,
+  smooth
+) => {
+  if (!image) return null;
+  const srcWidth = image.naturalWidth || image.width;
+  const srcHeight = image.naturalHeight || image.height;
+  if (!srcWidth || !srcHeight) return null;
+
+  // "Default width/height" are the reference (fallback) size of the face.
+  const targetWidth = width > 0 ? width : settings.defaultWidth;
+  const targetHeight = height > 0 ? height : settings.defaultHeight;
+  const canvasWidth = Math.max(1, Math.round(targetWidth));
+  const canvasHeight = Math.max(1, Math.round(targetHeight));
+
+  // Clamp the margins to the source image so that all 9 regions are valid.
+  const left = Math.max(0, Math.min(settings.leftMargin || 0, srcWidth));
+  const right = Math.max(
+    0,
+    Math.min(settings.rightMargin || 0, srcWidth - left)
+  );
+  const top = Math.max(0, Math.min(settings.topMargin || 0, srcHeight));
+  const bottom = Math.max(
+    0,
+    Math.min(settings.bottomMargin || 0, srcHeight - top)
+  );
+
+  // When the target is smaller than the borders, shrink the borders
+  // proportionally (same behaviour as the Panel Sprite object).
+  let dstLeft = left;
+  let dstRight = right;
+  if (canvasWidth - left - right < 0 && left + right > 0) {
+    dstLeft = (canvasWidth * left) / (left + right);
+    dstRight = canvasWidth - dstLeft;
+  }
+  let dstTop = top;
+  let dstBottom = bottom;
+  if (canvasHeight - top - bottom < 0 && top + bottom > 0) {
+    dstTop = (canvasHeight * top) / (top + bottom);
+    dstBottom = canvasHeight - dstTop;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasWidth;
+  canvas.height = canvasHeight;
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  context.imageSmoothingEnabled = smooth;
+
+  const draw = (sx, sy, sw, sh, dx, dy, dw, dh) => {
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    context.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+  };
+
+  const centerWidth = canvasWidth - dstLeft - dstRight;
+  const centerHeight = canvasHeight - dstTop - dstBottom;
+  const srcCenterWidth = srcWidth - left - right;
+  const srcCenterHeight = srcHeight - top - bottom;
+  const srcRightX = srcWidth - right;
+  const srcBottomY = srcHeight - bottom;
+  const dstRightX = canvasWidth - dstRight;
+  const dstBottomY = canvasHeight - dstBottom;
+
+  // Top-left corner, top edge, top-right corner.
+  draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
+  draw(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop);
+  draw(
+    srcRightX,
+    0,
+    right,
+    top,
+    dstRightX,
+    0,
+    dstRight,
+    dstTop
+  );
+  // Left edge, center, right edge.
+  draw(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight);
+  draw(
+    left,
+    top,
+    srcCenterWidth,
+    srcCenterHeight,
+    dstLeft,
+    dstTop,
+    centerWidth,
+    centerHeight
+  );
+  draw(
+    srcRightX,
+    top,
+    right,
+    srcCenterHeight,
+    dstRightX,
+    dstTop,
+    dstRight,
+    centerHeight
+  );
+  // Bottom-left corner, bottom edge, bottom-right corner.
+  draw(0, srcBottomY, left, bottom, 0, dstBottomY, dstLeft, dstBottom);
+  draw(
+    left,
+    srcBottomY,
+    srcCenterWidth,
+    bottom,
+    dstLeft,
+    dstBottomY,
+    centerWidth,
+    dstBottom
+  );
+  draw(
+    srcRightX,
+    srcBottomY,
+    right,
+    bottom,
+    dstRightX,
+    dstBottomY,
+    dstRight,
+    dstBottom
+  );
+
+  return canvas;
+};
+
 /** @type {ExtensionModule} */
 module.exports = {
   createExtension: function (_, gd) {
@@ -1002,6 +1164,38 @@ module.exports = {
           isNaN(newTileScale) || newTileScale <= 0 ? 1 : newTileScale;
         return true;
       }
+      if (
+        cube3DPanelSpriteNumberSuffixes.some(suffix =>
+          propertyName.endsWith('FacePanelSprite' + suffix)
+        )
+      ) {
+        const parsedValue = parseFloat(newValue);
+        const isSize =
+          propertyName.endsWith('FacePanelSpriteDefaultWidth') ||
+          propertyName.endsWith('FacePanelSpriteDefaultHeight');
+        const fallback = isSize ? 32 : 0;
+        objectContent[propertyName] = isNaN(parsedValue)
+          ? fallback
+          : parsedValue;
+        return true;
+      }
+      // "Tile" and "Panel sprite" are mutually exclusive for each face.
+      for (const faceName of cube3DFaceNames) {
+        const panelSpriteProperty = faceName + 'FacePanelSpriteEnabled';
+        const repeatProperty = faceName + 'FaceResourceRepeat';
+        if (propertyName === panelSpriteProperty) {
+          const enabled = newValue === '1';
+          objectContent[panelSpriteProperty] = enabled;
+          if (enabled) objectContent[repeatProperty] = false;
+          return true;
+        }
+        if (propertyName === repeatProperty) {
+          const enabled = newValue === '1';
+          objectContent[repeatProperty] = enabled;
+          if (enabled) objectContent[panelSpriteProperty] = false;
+          return true;
+        }
+      }
       if (propertyName === 'facesOrientation') {
         const normalizedValue = newValue.toUpperCase();
         if (normalizedValue === 'Y' || normalizedValue === 'Z') {
@@ -1049,12 +1243,6 @@ module.exports = {
         propertyName === 'rightFaceVisible' ||
         propertyName === 'topFaceVisible' ||
         propertyName === 'bottomFaceVisible' ||
-        propertyName === 'frontFaceResourceRepeat' ||
-        propertyName === 'backFaceResourceRepeat' ||
-        propertyName === 'leftFaceResourceRepeat' ||
-        propertyName === 'rightFaceResourceRepeat' ||
-        propertyName === 'topFaceResourceRepeat' ||
-        propertyName === 'bottomFaceResourceRepeat' ||
         propertyName === 'enableTextureTransparency' ||
         propertyName === 'isCastingShadow' ||
         propertyName === 'isReceivingShadow'
@@ -1245,6 +1433,58 @@ module.exports = {
         )
         .setGroup(tilingGroup);
 
+      // Panel sprite (9-slice) settings, independent for each face.
+      const panelSpriteFaceTitles = {
+        front: _('Front face'),
+        back: _('Back face'),
+        left: _('Left face'),
+        right: _('Right face'),
+        top: _('Top face'),
+        bottom: _('Bottom face'),
+      };
+      for (const faceName of cube3DFaceNames) {
+        const panelSpriteGroup =
+          _('Textures') + ' > ' + panelSpriteFaceTitles[faceName];
+        const enabledProperty = faceName + 'FacePanelSpriteEnabled';
+        const isEnabled = !!objectContent[enabledProperty];
+
+        objectProperties
+          .getOrCreate(enabledProperty)
+          .setValue(isEnabled ? 'true' : 'false')
+          .setType('boolean')
+          .setLabel(_('Panel sprite'))
+          .setDescription(
+            _(
+              'Render this face using 9-slice scaling (like a Panel Sprite). Cannot be used together with Tile.'
+            )
+          )
+          .setGroup(panelSpriteGroup);
+
+        const marginProperties = [
+          ['TopMargin', _('Top margin')],
+          ['BottomMargin', _('Bottom margin')],
+          ['LeftMargin', _('Left margin')],
+          ['RightMargin', _('Right margin')],
+          ['DefaultWidth', _('Default width (in pixels)')],
+          ['DefaultHeight', _('Default height (in pixels)')],
+        ];
+        for (const [suffix, label] of marginProperties) {
+          const propertyName = faceName + 'FacePanelSprite' + suffix;
+          const isSize =
+            suffix === 'DefaultWidth' || suffix === 'DefaultHeight';
+          const defaultValue = isSize ? 32 : 0;
+          const value = objectContent[propertyName];
+          objectProperties
+            .getOrCreate(propertyName)
+            .setValue(
+              (typeof value === 'number' ? value : defaultValue).toString()
+            )
+            .setType('number')
+            .setLabel(label)
+            .setGroup(panelSpriteGroup);
+        }
+      }
+
       objectProperties
         .getOrCreate('frontFaceVisible')
         .setValue(objectContent.frontFaceVisible ? 'true' : 'false')
@@ -1352,6 +1592,18 @@ module.exports = {
       isCastingShadow: true,
       isReceivingShadow: true,
     };
+    // Panel sprite (9-slice) settings, independent for each face. Old projects
+    // don't have these fields: they are treated as missing/default everywhere.
+    cube3DFaceNames.forEach(faceName => {
+      Cube3DObject.content[faceName + 'FacePanelSpriteEnabled'] = false;
+      cube3DPanelSpriteNumberSuffixes.forEach(suffix => {
+        const isSize =
+          suffix === 'DefaultWidth' || suffix === 'DefaultHeight';
+        Cube3DObject.content[faceName + 'FacePanelSprite' + suffix] = isSize
+          ? 32
+          : 0;
+      });
+    });
 
     Cube3DObject.updateInitialInstanceProperty = function (
       instance,
@@ -3158,6 +3410,10 @@ module.exports = {
       _shouldUseTransparentTexture = false;
       _materialType = '';
       _tint = '';
+      _panelSpriteEnabledFaces = new Array(6).fill(false);
+      _panelSpriteFaceSettings = new Array(6).fill(null);
+      _panelSpriteTextures = new Array(6).fill(null);
+      _materialsUpdateId = 0;
 
       constructor(
         project,
@@ -3194,13 +3450,41 @@ module.exports = {
         this.updateThreeObject();
       }
 
+      /** Width/height of a face, in pixels, used as the 9-slice canvas size. */
+      _getFaceSize(faceIndex) {
+        const x = Math.abs(this._threeObject.scale.x);
+        const y = Math.abs(this._threeObject.scale.y);
+        const z = Math.abs(this._threeObject.scale.z);
+        // front/back: width x height, left/right: depth x height,
+        // top/bottom: width x depth.
+        if (faceIndex === 2 || faceIndex === 3) return [z, y];
+        if (faceIndex === 4 || faceIndex === 5) return [x, z];
+        return [x, y];
+      }
+
+      _disposePanelSpriteTextures() {
+        for (let index = 0; index < 6; index++) {
+          if (this._panelSpriteTextures[index]) {
+            this._panelSpriteTextures[index].dispose();
+            this._panelSpriteTextures[index] = null;
+          }
+        }
+      }
+
+      onRemovedFromScene() {
+        super.onRemovedFromScene();
+        this._disposePanelSpriteTextures();
+      }
+
       async _updateThreeObjectMaterials() {
+        const updateId = ++this._materialsUpdateId;
+        const createdTextures = [];
         const getFaceMaterial = async (project, faceIndex) => {
           if (!this._faceVisibilities[faceIndex]) {
             return getTransparentMaterial();
           }
 
-          return await this._pixiResourcesLoader.getThreeMaterial(
+          const material = await this._pixiResourcesLoader.getThreeMaterial(
             project,
             this._faceResourceNames[faceIndex],
             {
@@ -3208,26 +3492,87 @@ module.exports = {
               useTransparentTexture: this._shouldUseTransparentTexture,
             }
           );
+
+          if (!this._panelSpriteEnabledFaces[faceIndex]) return material;
+
+          // Build a 9-sliced version of the face texture on an offscreen canvas.
+          const textureMaterial = /** @type {THREE.MeshBasicMaterial} */ (
+            material
+          );
+          const image = /** @type {HTMLImageElement | null} */ (
+            textureMaterial.map && textureMaterial.map.image
+          );
+          if (!image) return material;
+          const resource = project
+            .getResourcesManager()
+            .getResource(this._faceResourceNames[faceIndex]);
+          const smooth =
+            !resource || gd.asImageResource(resource).isSmooth();
+          const [width, height] = this._getFaceSize(faceIndex);
+          const canvas = drawPanelSpriteFaceToCanvas(
+            image,
+            width,
+            height,
+            this._panelSpriteFaceSettings[faceIndex],
+            smooth
+          );
+          if (!canvas) return material;
+
+          const texture = new THREE.CanvasTexture(canvas);
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.wrapS = THREE.RepeatWrapping;
+          texture.wrapT = THREE.RepeatWrapping;
+          texture.magFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+          texture.minFilter = smooth ? THREE.LinearFilter : THREE.NearestFilter;
+          texture.needsUpdate = true;
+          createdTextures.push({ faceIndex, texture });
+
+          const panelMaterial = /** @type {THREE.MeshBasicMaterial} */ (
+            material.clone()
+          );
+          panelMaterial.map = texture;
+          return panelMaterial;
         };
 
-        const materials = await Promise.all([
-          getFaceMaterial(this._project, materialIndexToFaceIndex[0]),
-          getFaceMaterial(this._project, materialIndexToFaceIndex[1]),
-          getFaceMaterial(this._project, materialIndexToFaceIndex[2]),
-          getFaceMaterial(this._project, materialIndexToFaceIndex[3]),
-          getFaceMaterial(this._project, materialIndexToFaceIndex[4]),
-          getFaceMaterial(this._project, materialIndexToFaceIndex[5]),
-        ]);
-        if (this._wasDestroyed) return;
+        try {
+          const materials = await Promise.all([
+            getFaceMaterial(this._project, materialIndexToFaceIndex[0]),
+            getFaceMaterial(this._project, materialIndexToFaceIndex[1]),
+            getFaceMaterial(this._project, materialIndexToFaceIndex[2]),
+            getFaceMaterial(this._project, materialIndexToFaceIndex[3]),
+            getFaceMaterial(this._project, materialIndexToFaceIndex[4]),
+            getFaceMaterial(this._project, materialIndexToFaceIndex[5]),
+          ]);
+          if (this._wasDestroyed || updateId !== this._materialsUpdateId) {
+            for (const { texture } of createdTextures) texture.dispose();
+            return;
+          }
 
-        this._threeObject.material[0] = materials[0];
-        this._threeObject.material[1] = materials[1];
-        this._threeObject.material[2] = materials[2];
-        this._threeObject.material[3] = materials[3];
-        this._threeObject.material[4] = materials[4];
-        this._threeObject.material[5] = materials[5];
+          // Release the textures generated by the previous update.
+          for (let index = 0; index < 6; index++) {
+            if (this._panelSpriteTextures[index]) {
+              this._panelSpriteTextures[index].dispose();
+            }
+            this._panelSpriteTextures[index] = null;
+          }
+          for (const { faceIndex, texture } of createdTextures) {
+            this._panelSpriteTextures[faceIndex] = texture;
+          }
 
-        this._updateTextureUvMapping();
+          this._threeObject.material[0] = materials[0];
+          this._threeObject.material[1] = materials[1];
+          this._threeObject.material[2] = materials[2];
+          this._threeObject.material[3] = materials[3];
+          this._threeObject.material[4] = materials[4];
+          this._threeObject.material[5] = materials[5];
+
+          this._updateTextureUvMapping();
+        } catch (error) {
+          // A resource may not be loaded yet: discard the textures created
+          // during this failed attempt to avoid leaking them.
+          for (const { texture } of createdTextures) texture.dispose();
+          throw error;
+        }
       }
 
       _updateTint() {
@@ -3366,6 +3711,43 @@ module.exports = {
           uvMappingDirty = true;
         }
 
+        // Per-face panel sprite (9-slice) settings.
+        const panelSpriteEnabledFaces = [];
+        const panelSpriteFaceSettings = [];
+        for (const faceName of cube3DFaceNames) {
+          const prefix = faceName + 'FacePanelSprite';
+          panelSpriteEnabledFaces.push(!!object.content[prefix + 'Enabled']);
+          const readNumber = (suffix, fallback) => {
+            const value = object.content[prefix + suffix];
+            return typeof value === 'number' ? value : fallback;
+          };
+          panelSpriteFaceSettings.push({
+            topMargin: readNumber('TopMargin', 0),
+            bottomMargin: readNumber('BottomMargin', 0),
+            leftMargin: readNumber('LeftMargin', 0),
+            rightMargin: readNumber('RightMargin', 0),
+            defaultWidth: readNumber('DefaultWidth', 32),
+            defaultHeight: readNumber('DefaultHeight', 32),
+          });
+        }
+        if (
+          panelSpriteEnabledFaces.some(
+            (enabled, index) => enabled !== this._panelSpriteEnabledFaces[index]
+          ) ||
+          panelSpriteFaceSettings.some((settings, index) => {
+            const previous = this._panelSpriteFaceSettings[index];
+            if (!previous) return true;
+            return Object.keys(settings).some(
+              key => settings[key] !== previous[key]
+            );
+          })
+        ) {
+          this._panelSpriteEnabledFaces = panelSpriteEnabledFaces;
+          this._panelSpriteFaceSettings = panelSpriteFaceSettings;
+          materialsDirty = true;
+          uvMappingDirty = true;
+        }
+
         const tileScale = object.content.tileScale || 1;
         if (tileScale !== this._tileScale) {
           this._tileScale = tileScale;
@@ -3399,6 +3781,10 @@ module.exports = {
         ) {
           this._threeObject.scale.set(scaleX, scaleY, scaleZ);
           uvMappingDirty = true;
+          // The 9-slice canvas has to be regenerated when the face size changes.
+          if (this._panelSpriteEnabledFaces.some(Boolean)) {
+            materialsDirty = true;
+          }
         }
 
         if (materialsDirty) this._updateThreeObjectMaterials();
@@ -3437,10 +3823,11 @@ module.exports = {
             continue;
           }
 
+          const faceIndex = materialIndexToFaceIndex[materialIndex];
+          // Panel sprite wins when both flags are set (corrupted/old data).
           const shouldRepeatTexture =
-            this._shouldRepeatTextureOnFace[
-              materialIndexToFaceIndex[materialIndex]
-            ];
+            !this._panelSpriteEnabledFaces[faceIndex] &&
+            this._shouldRepeatTextureOnFace[faceIndex];
 
           const shouldOrientateFacesTowardsY = this._facesOrientation === 'Y';
 
