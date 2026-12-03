@@ -46,6 +46,8 @@ namespace gdjs {
   type Cube3DPanelSpriteProperties = {
     [K in FaceName as `${K}FacePanelSpriteEnabled`]?: boolean;
   } & {
+    [K in FaceName as `${K}FacePanelSpriteRepeat`]?: boolean;
+  } & {
     [K in FaceName as `${K}FacePanelSprite${Cube3DPanelSpriteNumberSuffix}`]?: number;
   };
 
@@ -57,6 +59,7 @@ namespace gdjs {
     rightMargin: number;
     defaultWidth: number;
     defaultHeight: number;
+    repeat: boolean;
   }
 
   /** Read the panel sprite settings of a face, handling missing fields in old projects. */
@@ -81,6 +84,7 @@ namespace gdjs {
       // dimension is 0 (see the renderer).
       defaultWidth: readNumber('DefaultWidth', 32),
       defaultHeight: readNumber('DefaultHeight', 32),
+      repeat: content[`${faceName}FacePanelSpriteRepeat`] === true,
     };
   };
   const faceNameToBitmaskIndex = {

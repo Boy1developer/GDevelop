@@ -46,6 +46,7 @@ const cube3DPanelSpriteNumberSuffixes = [
  * @param {number} height The target height of the face, in pixels.
  * @param {{ topMargin: number, bottomMargin: number, leftMargin: number, rightMargin: number, defaultWidth: number, defaultHeight: number }} settings
  * @param {boolean} smooth Whether the image should be smoothed when scaled.
+ * @param {boolean} repeat Whether edges and center are repeated at native scale.
  * @returns {HTMLCanvasElement | null}
  */
 const drawPanelSpriteFaceToCanvas = (
@@ -53,7 +54,8 @@ const drawPanelSpriteFaceToCanvas = (
   width,
   height,
   settings,
-  smooth
+  smooth,
+  repeat
 ) => {
   if (!image) return null;
   const srcWidth = image.naturalWidth || image.width;
@@ -105,6 +107,37 @@ const drawPanelSpriteFaceToCanvas = (
     context.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
   };
 
+  const drawRepeated = (sx, sy, sw, sh, dx, dy, dw, dh, axis) => {
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    const leftX = Math.round(dx);
+    const topY = Math.round(dy);
+    const rightX = Math.round(dx + dw);
+    const bottomY = Math.round(dy + dh);
+    const regionWidth = rightX - leftX;
+    const regionHeight = bottomY - topY;
+    if (regionWidth <= 0 || regionHeight <= 0) return;
+    const repeatX = axis === 'x' || axis === 'both';
+    const repeatY = axis === 'y' || axis === 'both';
+    const tileWidth = repeatX ? Math.max(1, Math.round(sw)) : regionWidth;
+    const tileHeight = repeatY ? Math.max(1, Math.round(sh)) : regionHeight;
+
+    context.save();
+    context.beginPath();
+    context.rect(leftX, topY, regionWidth, regionHeight);
+    context.clip();
+    for (let y = topY; y < bottomY; y += tileHeight) {
+      for (let x = leftX; x < rightX; x += tileWidth) {
+        context.drawImage(image, sx, sy, sw, sh, x, y, tileWidth, tileHeight);
+      }
+    }
+    context.restore();
+  };
+
+  const drawSlice = (sx, sy, sw, sh, dx, dy, dw, dh, axis) => {
+    if (repeat) drawRepeated(sx, sy, sw, sh, dx, dy, dw, dh, axis);
+    else draw(sx, sy, sw, sh, dx, dy, dw, dh);
+  };
+
   const centerWidth = canvasWidth - dstLeft - dstRight;
   const centerHeight = canvasHeight - dstTop - dstBottom;
   const srcCenterWidth = srcWidth - left - right;
@@ -116,7 +149,7 @@ const drawPanelSpriteFaceToCanvas = (
 
   // Top-left corner, top edge, top-right corner.
   draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
-  draw(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop);
+  drawSlice(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop, 'x');
   draw(
     srcRightX,
     0,
@@ -128,8 +161,8 @@ const drawPanelSpriteFaceToCanvas = (
     dstTop
   );
   // Left edge, center, right edge.
-  draw(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight);
-  draw(
+  drawSlice(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight, 'y');
+  drawSlice(
     left,
     top,
     srcCenterWidth,
@@ -137,9 +170,10 @@ const drawPanelSpriteFaceToCanvas = (
     dstLeft,
     dstTop,
     centerWidth,
-    centerHeight
+    centerHeight,
+    'both'
   );
-  draw(
+  drawSlice(
     srcRightX,
     top,
     right,
@@ -147,11 +181,12 @@ const drawPanelSpriteFaceToCanvas = (
     dstRightX,
     dstTop,
     dstRight,
-    centerHeight
+    centerHeight,
+    'y'
   );
   // Bottom-left corner, bottom edge, bottom-right corner.
   draw(0, srcBottomY, left, bottom, 0, dstBottomY, dstLeft, dstBottom);
-  draw(
+  drawSlice(
     left,
     srcBottomY,
     srcCenterWidth,
@@ -159,7 +194,8 @@ const drawPanelSpriteFaceToCanvas = (
     dstLeft,
     dstBottomY,
     centerWidth,
-    dstBottom
+    dstBottom,
+    'x'
   );
   draw(
     srcRightX,
@@ -1183,6 +1219,10 @@ module.exports = {
       for (const faceName of cube3DFaceNames) {
         const panelSpriteProperty = faceName + 'FacePanelSpriteEnabled';
         const repeatProperty = faceName + 'FaceResourceRepeat';
+        if (propertyName === faceName + 'FacePanelSpriteRepeat') {
+          objectContent[propertyName] = newValue === '1';
+          return true;
+        }
         if (propertyName === panelSpriteProperty) {
           const enabled = newValue === '1';
           objectContent[panelSpriteProperty] = enabled;
@@ -1460,6 +1500,17 @@ module.exports = {
           )
           .setGroup(panelSpriteGroup);
 
+        const repeatProperty = faceName + 'FacePanelSpriteRepeat';
+        objectProperties
+          .getOrCreate(repeatProperty)
+          .setValue(objectContent[repeatProperty] ? 'true' : 'false')
+          .setType('boolean')
+          .setLabel(
+            _('Repeat borders and center textures (instead of stretching them)')
+          )
+          .setGroup(panelSpriteGroup)
+          .setHidden(!isEnabled);
+
         const marginProperties = [
           ['TopMargin', _('Top margin')],
           ['BottomMargin', _('Bottom margin')],
@@ -1481,7 +1532,8 @@ module.exports = {
             )
             .setType('number')
             .setLabel(label)
-            .setGroup(panelSpriteGroup);
+            .setGroup(panelSpriteGroup)
+            .setHidden(!isEnabled);
         }
       }
 
@@ -1596,6 +1648,7 @@ module.exports = {
     // don't have these fields: they are treated as missing/default everywhere.
     cube3DFaceNames.forEach(faceName => {
       Cube3DObject.content[faceName + 'FacePanelSpriteEnabled'] = false;
+      Cube3DObject.content[faceName + 'FacePanelSpriteRepeat'] = false;
       cube3DPanelSpriteNumberSuffixes.forEach(suffix => {
         const isSize =
           suffix === 'DefaultWidth' || suffix === 'DefaultHeight';
@@ -3514,7 +3567,8 @@ module.exports = {
             width,
             height,
             this._panelSpriteFaceSettings[faceIndex],
-            smooth
+            smooth,
+            this._panelSpriteFaceSettings[faceIndex].repeat
           );
           if (!canvas) return material;
 
@@ -3728,6 +3782,7 @@ module.exports = {
             rightMargin: readNumber('RightMargin', 0),
             defaultWidth: readNumber('DefaultWidth', 32),
             defaultHeight: readNumber('DefaultHeight', 32),
+            repeat: !!object.content[prefix + 'Repeat'],
           });
         }
         if (

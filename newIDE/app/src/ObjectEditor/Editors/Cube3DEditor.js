@@ -361,32 +361,54 @@ const Cube3DEditor = ({
             {properties
               .get(faceProperty.id + 'PanelSpriteEnabled')
               .getValue() === 'true' && (
-              <ResponsiveLineStackLayout
-                expand
-                noColumnMargin
-                noResponsiveLandscape
-              >
-                {panelSpriteFields.map(field => {
-                  const propertyName =
-                    faceProperty.id + 'PanelSprite' + field.suffix;
-                  return (
-                    <Column noMargin expand key={field.suffix}>
-                      <SemiControlledTextField
-                        commitOnBlur
-                        floatingLabelFixed
-                        fullWidth
-                        type="number"
-                        floatingLabelText={field.label}
-                        onChange={value =>
-                          onChangeProperty(propertyName, value)
-                        }
-                        value={properties.get(propertyName).getValue()}
-                        id={`cube3d-object-${propertyName}`}
-                      />
-                    </Column>
-                  );
-                })}
-              </ResponsiveLineStackLayout>
+              <React.Fragment>
+                <Checkbox
+                  checked={
+                    properties
+                      .get(faceProperty.id + 'PanelSpriteRepeat')
+                      .getValue() === 'true'
+                  }
+                  label={
+                    <Trans>
+                      Repeat borders and center textures (instead of stretching
+                      them)
+                    </Trans>
+                  }
+                  onCheck={(_, value) => {
+                    onChangeProperty(
+                      faceProperty.id + 'PanelSpriteRepeat',
+                      value ? '1' : '0'
+                    );
+                  }}
+                  id={`cube3d-object-${faceProperty.id}PanelSpriteRepeat`}
+                />
+                <ResponsiveLineStackLayout
+                  expand
+                  noColumnMargin
+                  noResponsiveLandscape
+                >
+                  {panelSpriteFields.map(field => {
+                    const propertyName =
+                      faceProperty.id + 'PanelSprite' + field.suffix;
+                    return (
+                      <Column noMargin expand key={field.suffix}>
+                        <SemiControlledTextField
+                          commitOnBlur
+                          floatingLabelFixed
+                          fullWidth
+                          type="number"
+                          floatingLabelText={field.label}
+                          onChange={value =>
+                            onChangeProperty(propertyName, value)
+                          }
+                          value={properties.get(propertyName).getValue()}
+                          id={`cube3d-object-${propertyName}`}
+                        />
+                      </Column>
+                    );
+                  })}
+                </ResponsiveLineStackLayout>
+              </React.Fragment>
             )}
             <ResourceSelectorWithThumbnail
               project={project}

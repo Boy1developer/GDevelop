@@ -40,13 +40,16 @@ namespace gdjs {
    *
    * Default width/height are used as a fallback face size when a dimension is
    * 0, as there is no rendered size to derive the canvas resolution from.
+   * Corners are always unscaled; when `repeat` is true the edges and center
+   * are tiled at native scale instead of stretched.
    */
   const drawPanelSpriteFaceToCanvas = (
     image: HTMLImageElement | HTMLCanvasElement,
     width: number,
     height: number,
     settings: gdjs.Cube3DPanelSpriteFaceSettings,
-    smooth: boolean
+    smooth: boolean,
+    repeat: boolean
   ): HTMLCanvasElement | null => {
     if (!image) return null;
     const srcWidth = (image as HTMLImageElement).naturalWidth || image.width;
@@ -103,6 +106,57 @@ namespace gdjs {
       context.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
     };
 
+    const drawRepeated = (
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number,
+      axis: 'x' | 'y' | 'both'
+    ) => {
+      if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+      const leftX = Math.round(dx);
+      const topY = Math.round(dy);
+      const rightX = Math.round(dx + dw);
+      const bottomY = Math.round(dy + dh);
+      const regionWidth = rightX - leftX;
+      const regionHeight = bottomY - topY;
+      if (regionWidth <= 0 || regionHeight <= 0) return;
+      const repeatX = axis === 'x' || axis === 'both';
+      const repeatY = axis === 'y' || axis === 'both';
+      const tileWidth = repeatX ? Math.max(1, Math.round(sw)) : regionWidth;
+      const tileHeight = repeatY ? Math.max(1, Math.round(sh)) : regionHeight;
+
+      context.save();
+      context.beginPath();
+      context.rect(leftX, topY, regionWidth, regionHeight);
+      context.clip();
+      for (let y = topY; y < bottomY; y += tileHeight) {
+        for (let x = leftX; x < rightX; x += tileWidth) {
+          context.drawImage(image, sx, sy, sw, sh, x, y, tileWidth, tileHeight);
+        }
+      }
+      context.restore();
+    };
+
+    const drawSlice = (
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number,
+      axis: 'x' | 'y' | 'both'
+    ) => {
+      if (repeat) drawRepeated(sx, sy, sw, sh, dx, dy, dw, dh, axis);
+      else draw(sx, sy, sw, sh, dx, dy, dw, dh);
+    };
+
     const centerWidth = canvasWidth - dstLeft - dstRight;
     const centerHeight = canvasHeight - dstTop - dstBottom;
     const srcCenterWidth = srcWidth - left - right;
@@ -113,10 +167,10 @@ namespace gdjs {
     const dstBottomY = canvasHeight - dstBottom;
 
     draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
-    draw(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop);
+    drawSlice(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop, 'x');
     draw(srcRightX, 0, right, top, dstRightX, 0, dstRight, dstTop);
-    draw(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight);
-    draw(
+    drawSlice(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight, 'y');
+    drawSlice(
       left,
       top,
       srcCenterWidth,
@@ -124,9 +178,10 @@ namespace gdjs {
       dstLeft,
       dstTop,
       centerWidth,
-      centerHeight
+      centerHeight,
+      'both'
     );
-    draw(
+    drawSlice(
       srcRightX,
       top,
       right,
@@ -134,10 +189,11 @@ namespace gdjs {
       dstRightX,
       dstTop,
       dstRight,
-      centerHeight
+      centerHeight,
+      'y'
     );
     draw(0, srcBottomY, left, bottom, 0, dstBottomY, dstLeft, dstBottom);
-    draw(
+    drawSlice(
       left,
       srcBottomY,
       srcCenterWidth,
@@ -145,7 +201,8 @@ namespace gdjs {
       dstLeft,
       dstBottomY,
       centerWidth,
-      dstBottom
+      dstBottom,
+      'x'
     );
     draw(
       srcRightX,
@@ -235,7 +292,8 @@ namespace gdjs {
       faceWidth,
       faceHeight,
       runtimeObject.getPanelSpriteFaceSettingsAtIndex(faceIndex),
-      smooth
+      smooth,
+      runtimeObject.getPanelSpriteFaceSettingsAtIndex(faceIndex).repeat
     );
     if (!canvas) return material;
 
