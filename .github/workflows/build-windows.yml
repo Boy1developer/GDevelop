@@ -1,0 +1,62 @@
+name: Build Windows desktop app
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/build-windows.yml'
+      - 'Extensions/3D/**'
+      - 'newIDE/app/src/ObjectEditor/Editors/Cube3DEditor.js'
+      - 'newIDE/app/package.json'
+      - 'newIDE/app/package-lock.json'
+      - 'newIDE/electron-app/**'
+      - 'GDJS/**'
+      - 'GDevelop.js/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            newIDE/app/package-lock.json
+            newIDE/electron-app/package-lock.json
+            newIDE/electron-app/app/package-lock.json
+
+      - name: Install app dependencies
+        working-directory: newIDE/app
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Electron app dependencies
+        working-directory: newIDE/electron-app
+        run: npm ci --no-audit --no-fund
+
+      - name: Build Windows x64 installer and portable archive
+        working-directory: newIDE/electron-app
+        env:
+          GD_PORTABLE_BUILD: 'true'
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: node scripts/build.js --win --x64 --publish never
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: GDevelop-Windows-x64
+          path: |
+            newIDE/electron-app/dist/GDevelop 5 Setup *.exe
+            newIDE/electron-app/dist/GDevelop 5-*-win.zip
+          if-no-files-found: error
+          retention-days: 14
