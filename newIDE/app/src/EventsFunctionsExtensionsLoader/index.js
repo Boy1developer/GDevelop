@@ -82,6 +82,12 @@ export const reloadProjectEventsFunctionsExtensionMetadata = (
   eventsFunctionCodeWriter: EventsFunctionCodeWriter,
   i18n: I18nType
 ): void => {
+  // Preserve the legacy serialized extension while keeping native metadata authoritative.
+  if (
+    eventsFunctionsExtension.getName() === 'LOD3D' &&
+    gd.JsPlatform.get().isExtensionLoaded('LOD3D')
+  )
+    return;
   const extension = generateEventsFunctionExtensionMetadata(
     project,
     eventsFunctionsExtension,
@@ -97,6 +103,13 @@ const loadProjectEventsFunctionsExtension = (
   options: OptionsForGeneration
 ): Promise<void> => {
   const extensionName = eventsFunctionsExtension.getName();
+  // Native LOD3D supports the saved properties and public event names of the old extension.
+  if (
+    extensionName === 'LOD3D' &&
+    gd.JsPlatform.get().isExtensionLoaded('LOD3D')
+  ) {
+    return Promise.resolve();
+  }
   const phase = options.skipCodeGeneration ? 'metadata' : 'codegen';
   return generateEventsFunctionExtension(
     project,
@@ -664,9 +677,13 @@ export const unloadProjectEventsFunctionsExtensions = (
 ): Promise<Array<void>> => {
   return Promise.all(
     mapFor(0, project.getEventsFunctionsExtensionsCount(), i => {
-      gd.JsPlatform.get().removeExtension(
-        project.getEventsFunctionsExtensionAt(i).getName()
-      );
+      const extensionName = project.getEventsFunctionsExtensionAt(i).getName();
+      if (
+        extensionName !== 'LOD3D' ||
+        !gd.JsPlatform.get().isExtensionLoaded('LOD3D')
+      ) {
+        gd.JsPlatform.get().removeExtension(extensionName);
+      }
     })
   );
 };
@@ -678,7 +695,12 @@ export const unloadProjectEventsFunctionsExtension = (
   project: gdProject,
   extensionName: string
 ): void => {
-  gd.JsPlatform.get().removeExtension(extensionName);
+  if (
+    extensionName !== 'LOD3D' ||
+    !gd.JsPlatform.get().isExtensionLoaded('LOD3D')
+  ) {
+    gd.JsPlatform.get().removeExtension(extensionName);
+  }
 };
 
 /**

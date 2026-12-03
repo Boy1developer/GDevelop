@@ -2268,6 +2268,13 @@ namespace gdjs {
       return this._behaviorsTable.get(name);
     }
 
+    /** Return the behaviors currently attached to this object. */
+    getBehaviors(): Array<gdjs.RuntimeBehavior> {
+      const behaviors: Array<gdjs.RuntimeBehavior> = [];
+      this._behaviorsTable.values(behaviors);
+      return behaviors;
+    }
+
     /**
      * Check if a behavior is used by the object.
      *
