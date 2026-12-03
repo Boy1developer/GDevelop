@@ -583,6 +583,8 @@ export class Project extends EmscriptenObject {
   getGameResolutionHeight(): number;
   getAdaptGameResolutionAtRuntime(): boolean;
   setAdaptGameResolutionAtRuntime(adaptGameResolutionAtRuntime: boolean): void;
+  getStartDesktopAppInFullscreen(): boolean;
+  setStartDesktopAppInFullscreen(enable: boolean): void;
   setScaleMode(scaleMode: string): void;
   getScaleMode(): string;
   setPixelsRounding(pixelsRounding: boolean): void;
@@ -3010,6 +3012,30 @@ export class ObjectsUsingResourceCollector extends EmscriptenObject {
   constructor(resourcesManager: ResourcesContainer, resourceName: string);
   getObjectNames(): VectorString;
   launch(container: ObjectsContainer): void;
+}
+
+export class ResourceUsage extends EmscriptenObject {
+  getKind(): string;
+  getSceneName(): string;
+  getExternalEventsName(): string;
+  getExtensionName(): string;
+  getEventsBasedBehaviorName(): string;
+  getEventsBasedObjectName(): string;
+  getVariantName(): string;
+  getFunctionName(): string;
+  getObjectName(): string;
+  getLayerName(): string;
+  getEffectName(): string;
+  getEventPath(): VectorInt;
+}
+
+export class VectorResourceUsage extends EmscriptenObject {
+  size(): number;
+  at(index: number): ResourceUsage;
+}
+
+export class ResourceUsagesFinder extends EmscriptenObject {
+  static findResourceUsages(project: Project, resourceName: string): VectorResourceUsage;
 }
 
 export class ResourcesInUseHelper extends ArbitraryResourceWorker {

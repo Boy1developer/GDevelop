@@ -600,6 +600,8 @@ interface Project {
     long GetGameResolutionHeight();
     boolean GetAdaptGameResolutionAtRuntime();
     void SetAdaptGameResolutionAtRuntime(boolean adaptGameResolutionAtRuntime);
+    boolean GetStartDesktopAppInFullscreen();
+    void SetStartDesktopAppInFullscreen(boolean enable);
     void SetScaleMode([Const] DOMString scaleMode);
     [Const, Ref] DOMString GetScaleMode();
     void SetPixelsRounding(boolean pixelsRounding);
@@ -4086,6 +4088,30 @@ interface ObjectsUsingResourceCollector {
 
     //Inherited from ArbitraryObjectsWorker
     void Launch([Ref] ObjectsContainer container);
+};
+
+interface ResourceUsage {
+    [Const, Ref] DOMString GetKind();
+    [Const, Ref] DOMString GetSceneName();
+    [Const, Ref] DOMString GetExternalEventsName();
+    [Const, Ref] DOMString GetExtensionName();
+    [Const, Ref] DOMString GetEventsBasedBehaviorName();
+    [Const, Ref] DOMString GetEventsBasedObjectName();
+    [Const, Ref] DOMString GetVariantName();
+    [Const, Ref] DOMString GetFunctionName();
+    [Const, Ref] DOMString GetObjectName();
+    [Const, Ref] DOMString GetLayerName();
+    [Const, Ref] DOMString GetEffectName();
+    [Const, Ref] VectorInt GetEventPath();
+};
+
+interface VectorResourceUsage {
+    unsigned long size();
+    [Const, Ref] ResourceUsage at(unsigned long index);
+};
+
+interface ResourceUsagesFinder {
+    [Value] VectorResourceUsage STATIC_FindResourceUsages([Ref] Project project, [Const] DOMString resourceName);
 };
 
 interface ResourcesInUseHelper {
