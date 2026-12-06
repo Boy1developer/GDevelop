@@ -323,7 +323,7 @@
               "parameters": [
                 "Info",
                 "=",
-                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  |  SPACE: next\""
+                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  | Active bodies: \" + ToString(Physics3D::ActiveBodyCount()) + \"  | Physics ms: \" + ToString(Physics3D::LastStepDuration()) + \"  | SPACE: next\""
               ],
               "subInstructions": []
             }
@@ -659,7 +659,7 @@
               "parameters": [
                 "Info",
                 "=",
-                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  |  SPACE: next\""
+                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  | Active bodies: \" + ToString(Physics3D::ActiveBodyCount()) + \"  | Physics ms: \" + ToString(Physics3D::LastStepDuration()) + \"  | SPACE: next\""
               ],
               "subInstructions": []
             }
@@ -995,7 +995,7 @@
               "parameters": [
                 "Info",
                 "=",
-                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  |  SPACE: next\""
+                "\"Cubes: \" + ToString(Variable(count)) + \"  |  Draw calls: \" + ToString(Scene3D::RenderingDrawCalls()) + \"  |  Triangles: \" + ToString(Scene3D::RenderingTriangles()) + \"  | Active bodies: \" + ToString(Physics3D::ActiveBodyCount()) + \"  | Physics ms: \" + ToString(Physics3D::LastStepDuration()) + \"  | SPACE: next\""
               ],
               "subInstructions": []
             }

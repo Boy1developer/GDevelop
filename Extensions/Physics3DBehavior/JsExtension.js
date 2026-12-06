@@ -4006,6 +4006,34 @@ module.exports = {
     }
 
     extension
+      .addExpression(
+        'ActiveBodyCount',
+        _('Active 3D physics bodies'),
+        _('Return the number of active rigid bodies in the scene.'),
+        _('Debug'),
+        'JsPlatform/Extensions/physics3d.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.physics3d.getActiveBodyCount')
+      .setIncludeFile(
+        'Extensions/Physics3DBehavior/Physics3DRuntimeBehavior.js'
+      );
+
+    extension
+      .addExpression(
+        'LastStepDuration',
+        _('Last 3D physics step time'),
+        _('Return the duration in milliseconds of the last Jolt physics step.'),
+        _('Debug'),
+        'JsPlatform/Extensions/physics3d.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.physics3d.getLastStepDurationMs')
+      .setIncludeFile(
+        'Extensions/Physics3DBehavior/Physics3DRuntimeBehavior.js'
+      );
+
+    extension
       .addCondition(
         'IsObjectOnGivenFloor',
         _('Character is on given platform'),

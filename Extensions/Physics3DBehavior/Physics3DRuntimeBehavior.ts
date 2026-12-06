@@ -87,6 +87,9 @@ namespace gdjs {
      * on behavior activation (onActivate) and on behavior deactivation (onDeActivate).
      */
     _registeredBehaviors: Set<Physics3DRuntimeBehavior>;
+    _behaviorsByBodyId = new Map<number, Physics3DRuntimeBehavior>();
+    _activeBodyIds: Jolt.BodyIDVector;
+    lastStepDurationMs: number = 0;
 
     private _physics3DHooks: Array<gdjs.Physics3DRuntimeBehavior.Physics3DHook> =
       [];
@@ -109,6 +112,7 @@ namespace gdjs {
         this.getVec3(this.gravityX, this.gravityY, this.gravityZ)
       );
       this.bodyInterface = this.physicsSystem.GetBodyInterface();
+      this._activeBodyIds = new Jolt.BodyIDVector();
 
       this.contactListener = new Jolt.ContactListenerJS();
       this.physicsSystem.SetContactListener(this.contactListener);
@@ -258,6 +262,24 @@ namespace gdjs {
       this._registeredBehaviors.delete(physicsBehavior);
     }
 
+    registerBody(
+      physicsBehavior: gdjs.Physics3DRuntimeBehavior,
+      body: Jolt.Body
+    ): void {
+      this._behaviorsByBodyId.set(
+        body.GetID().GetIndexAndSequenceNumber(),
+        physicsBehavior
+      );
+    }
+
+    unregisterBody(body: Jolt.Body): void {
+      this._behaviorsByBodyId.delete(body.GetID().GetIndexAndSequenceNumber());
+    }
+
+    getActiveBodyCount(): integer {
+      return this.physicsSystem.GetNumActiveBodies(Jolt.EBodyType_RigidBody);
+    }
+
     step(deltaTime: float): void {
       for (const physicsBehavior of this._registeredBehaviors) {
         physicsBehavior._contactsStartedThisFrame.length = 0;
@@ -282,19 +304,35 @@ namespace gdjs {
       }
 
       const numSteps = deltaTime > 1.0 / 55.0 ? 2 : 1;
+      const stepStart =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.jolt.Step(deltaTime, numSteps);
+      this.lastStepDurationMs =
+        (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+        stepStart;
       this.stepped = true;
 
-      // It's important that updateBodyFromObject and updateObjectFromBody are
-      // called at the same time because other behavior may move the object in
-      // their doStepPreEvents.
-      for (const physicsBehavior of this._registeredBehaviors) {
+      // Read transforms only for active rigid bodies. Bodies are not deleted
+      // during this post-step synchronization pass.
+      this._activeBodyIds.clear();
+      this.physicsSystem.GetActiveBodies(
+        Jolt.EBodyType_RigidBody,
+        this._activeBodyIds
+      );
+      for (let index = 0; index < this._activeBodyIds.size(); index++) {
+        const bodyId = this._activeBodyIds.at(index);
+        const physicsBehavior = this._behaviorsByBodyId.get(
+          bodyId.GetIndexAndSequenceNumber()
+        );
+        Jolt.destroy(bodyId);
+        if (!physicsBehavior) continue;
         const owner = physicsBehavior.owner3D;
-        // Only move the object if no other movement behavior already did it.
         if (!physicsBehavior.isKinematic() || !owner.hasEstimatedVelocity()) {
           physicsBehavior.updateObjectFromBody();
         }
-        owner.resetEstimatedVelocity();
+      }
+      for (const physicsBehavior of this._registeredBehaviors) {
+        physicsBehavior.owner3D.resetEstimatedVelocity();
       }
     }
 
@@ -309,6 +347,20 @@ namespace gdjs {
       this._physics3DHooks.push(hook);
     }
   }
+  export namespace physics3d {
+    export const getActiveBodyCount = (runtimeScene: RuntimeScene): number =>
+      runtimeScene.physics3DSharedData
+        ? runtimeScene.physics3DSharedData.getActiveBodyCount()
+        : 0;
+
+    export const getLastStepDurationMs = (
+      runtimeScene: RuntimeScene
+    ): number =>
+      runtimeScene.physics3DSharedData
+        ? runtimeScene.physics3DSharedData.lastStepDurationMs
+        : 0;
+  }
+
   gdjs.registerRuntimeSceneUnloadedCallback(function (runtimeScene) {
     const physics3DSharedData = runtimeScene.physics3DSharedData;
     if (physics3DSharedData) {
@@ -316,6 +368,8 @@ namespace gdjs {
       Jolt.destroy(physics3DSharedData._tempVec3);
       Jolt.destroy(physics3DSharedData._tempRVec3);
       Jolt.destroy(physics3DSharedData._tempQuat);
+      Jolt.destroy(physics3DSharedData._activeBodyIds);
+      physics3DSharedData._behaviorsByBodyId.clear();
       Jolt.destroy(physics3DSharedData.jolt);
       runtimeScene.physics3DSharedData = null;
     }
@@ -1468,6 +1522,7 @@ namespace gdjs {
         return false;
       }
       this._body.gdjsAssociatedBehavior = this;
+      this._sharedData.registerBody(this, this._body);
 
       this._objectOldWidth = this.owner3D.getWidth();
       this._objectOldHeight = this.owner3D.getHeight();
@@ -2699,6 +2754,7 @@ namespace gdjs {
         const { behavior } = this;
         const { _sharedData } = behavior;
         if (behavior._body !== null) {
+          _sharedData.unregisterBody(behavior._body);
           _sharedData.bodyInterface.RemoveBody(behavior._body.GetID());
           _sharedData.bodyInterface.DestroyBody(behavior._body.GetID());
           behavior._body = null;
