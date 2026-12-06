@@ -2165,6 +2165,34 @@ module.exports = {
       .setFunctionName('setColor');
 
     extension
+      .addExpression(
+        'RenderingDrawCalls',
+        _('3D draw calls (last render)'),
+        _(
+          'Return the number of draw calls of the last 3D render call (debug statistic).'
+        ),
+        _('3D rendering'),
+        'res/conditions/3d_box.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.scene3d.renderingStats.getDrawCalls')
+      .setIncludeFile('Extensions/3D/Scene3DTools.js');
+
+    extension
+      .addExpression(
+        'RenderingTriangles',
+        _('3D triangles (last render)'),
+        _(
+          'Return the number of triangles drawn by the last 3D render call (debug statistic).'
+        ),
+        _('3D rendering'),
+        'res/conditions/3d_box.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.scene3d.renderingStats.getTriangles')
+      .setIncludeFile('Extensions/3D/Scene3DTools.js');
+
+    extension
       .addExpressionAndConditionAndAction(
         'number',
         'CameraZ',

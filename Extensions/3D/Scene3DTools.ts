@@ -276,5 +276,32 @@ namespace gdjs {
         layer.setCamera3DFieldOfView(angle);
       };
     }
+
+    /**
+     * Debug statistics read from the Three.js renderer `info` object.
+     * Values come from the last render call (Three.js resets them on each call),
+     * so they only cover the last pass of the frame, not the full frame.
+     */
+    export namespace renderingStats {
+      const getThreeRendererInfo = (
+        runtimeScene: RuntimeScene
+      ): THREE.WebGLInfo | null => {
+        const threeRenderer = runtimeScene
+          .getGame()
+          .getRenderer()
+          .getThreeRenderer();
+        return threeRenderer ? threeRenderer.info : null;
+      };
+
+      export const getDrawCalls = (runtimeScene: RuntimeScene): float => {
+        const info = getThreeRendererInfo(runtimeScene);
+        return info ? info.render.calls : 0;
+      };
+
+      export const getTriangles = (runtimeScene: RuntimeScene): float => {
+        const info = getThreeRendererInfo(runtimeScene);
+        return info ? info.render.triangles : 0;
+      };
+    }
   }
 }
