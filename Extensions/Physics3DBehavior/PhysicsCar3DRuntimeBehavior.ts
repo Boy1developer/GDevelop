@@ -1217,6 +1217,7 @@ namespace gdjs {
           Jolt.EMotionType_Dynamic,
           behavior.getBodyLayer()
         );
+        behavior.releaseShapeAfterUse(carShape);
         carBodySettings.mFriction = behavior.friction;
         carBodySettings.mRestitution = behavior.restitution;
         carBodySettings.mLinearDamping = behavior.linearDamping;

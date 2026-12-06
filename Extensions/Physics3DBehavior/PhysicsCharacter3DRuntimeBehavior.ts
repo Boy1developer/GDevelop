@@ -509,6 +509,12 @@ namespace gdjs {
           const { behavior } = this._physics3D;
           behavior.resetToDefaultBodyUpdater();
           behavior.resetToDefaultCollisionChecker();
+          if (this._physics3D.behavior._body) {
+            this._physics3D.behavior._sharedData.unregisterBody(
+              this._physics3D.behavior._body
+            );
+          }
+          this._physics3D.behavior.releaseCurrentShape();
           this._physics3D.behavior._body = null;
           const {
             extendedUpdateSettings,
@@ -1664,6 +1670,7 @@ namespace gdjs {
           Jolt.destroy(this.characterBehavior.character);
         }
         this.characterBehavior.character = character;
+        behavior.releaseShapeAfterUse(shape);
 
         if (this.characterBehavior._canBePushed) {
           // CharacterVsCharacterCollisionSimple handle characters pushing each other.
@@ -1870,10 +1877,12 @@ namespace gdjs {
           _sharedData.jolt.GetTempAllocator()
         );
         if (!isShapeValid) {
+          shape.Release();
           return;
         }
         character.SetInnerBodyShape(shape);
         character.SetMass(shape.GetMassProperties().get_mMass());
+        shape.Release();
 
         // shapeHalfDepth may have changed, update the character position accordingly.
         this.updateCharacterPosition();

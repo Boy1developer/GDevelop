@@ -89,7 +89,12 @@ namespace gdjs {
     _registeredBehaviors: Set<Physics3DRuntimeBehavior>;
     _behaviorsByBodyId = new Map<number, Physics3DRuntimeBehavior>();
     _activeBodyIds: Jolt.BodyIDVector;
+    _pendingBodyIds = new Jolt.ArrayBodyID();
     lastStepDurationMs: number = 0;
+    private _sharedShapes = new Map<
+      string,
+      { shape: Jolt.Shape; users: number }
+    >();
 
     private _physics3DHooks: Array<gdjs.Physics3DRuntimeBehavior.Physics3DHook> =
       [];
@@ -266,18 +271,93 @@ namespace gdjs {
       physicsBehavior: gdjs.Physics3DRuntimeBehavior,
       body: Jolt.Body
     ): void {
+      const bodyId = body.GetID();
       this._behaviorsByBodyId.set(
-        body.GetID().GetIndexAndSequenceNumber(),
+        bodyId.GetIndexAndSequenceNumber(),
         physicsBehavior
       );
+      Jolt.destroy(bodyId);
     }
 
     unregisterBody(body: Jolt.Body): void {
-      this._behaviorsByBodyId.delete(body.GetID().GetIndexAndSequenceNumber());
+      const bodyId = body.GetID();
+      this._behaviorsByBodyId.delete(bodyId.GetIndexAndSequenceNumber());
+      Jolt.destroy(bodyId);
+    }
+
+    queueBodyAddition(body: Jolt.Body): void {
+      const bodyId = body.GetID();
+      this._pendingBodyIds.push_back(bodyId);
+      Jolt.destroy(bodyId);
+    }
+
+    cancelPendingBodyAddition(bodyIdValue: number): void {
+      const remainingIds: number[] = [];
+      let didRemoveBody = false;
+      for (let index = 0; index < this._pendingBodyIds.size(); index++) {
+        const bodyId = this._pendingBodyIds.at(index);
+        const value = bodyId.GetIndexAndSequenceNumber();
+        Jolt.destroy(bodyId);
+        if (value === bodyIdValue) didRemoveBody = true;
+        else remainingIds.push(value);
+      }
+      if (!didRemoveBody) return;
+      this._pendingBodyIds.clear();
+      for (const value of remainingIds) {
+        const bodyId = new Jolt.BodyID(value);
+        this._pendingBodyIds.push_back(bodyId);
+        Jolt.destroy(bodyId);
+      }
+    }
+
+    flushPendingBodyAdditions(): void {
+      const bodyCount = this._pendingBodyIds.size();
+      if (bodyCount === 0) return;
+      const bodyIdMemory = this._pendingBodyIds.data();
+      const addState = this.bodyInterface.AddBodiesPrepare(
+        bodyIdMemory,
+        bodyCount
+      );
+      this.bodyInterface.AddBodiesFinalize(
+        bodyIdMemory,
+        bodyCount,
+        addState,
+        Jolt.EActivation_Activate
+      );
+      Jolt.destroy(bodyIdMemory);
+      this._pendingBodyIds.clear();
     }
 
     getActiveBodyCount(): integer {
       return this.physicsSystem.GetNumActiveBodies(Jolt.EBodyType_RigidBody);
+    }
+
+    acquireSharedShape(key: string, createShape: () => Jolt.Shape): Jolt.Shape {
+      let entry = this._sharedShapes.get(key);
+      if (!entry) {
+        const shape = createShape();
+        shape.AddRef();
+        entry = { shape, users: 0 };
+        this._sharedShapes.set(key, entry);
+      } else {
+        entry.shape.AddRef();
+      }
+      entry.users++;
+      return entry.shape;
+    }
+
+    releaseSharedShape(key: string): void {
+      const entry = this._sharedShapes.get(key);
+      if (!entry) return;
+      entry.users--;
+      if (entry.users > 0) return;
+      entry.shape.Release();
+      this._sharedShapes.delete(key);
+    }
+
+    releaseAllSharedShapes(): void {
+      for (const { shape } of this._sharedShapes.values()) shape.Release();
+      this._sharedShapes.clear();
     }
 
     step(deltaTime: float): void {
@@ -286,7 +366,7 @@ namespace gdjs {
         physicsBehavior._contactsEndedThisFrame.length = 0;
       }
       for (const physicsBehavior of this._registeredBehaviors) {
-        physicsBehavior.updateBodyFromObject();
+        physicsBehavior.updateBodyFromObject(deltaTime);
         const owner = physicsBehavior.owner3D;
         if (physicsBehavior.isKinematic() && owner.hasEstimatedVelocity()) {
           // Set the velocity declared by other movement behavior to allow
@@ -302,6 +382,7 @@ namespace gdjs {
       for (const physics3DHook of this._physics3DHooks) {
         physics3DHook.doBeforePhysicsStep(deltaTime);
       }
+      this.flushPendingBodyAdditions();
 
       const numSteps = deltaTime > 1.0 / 55.0 ? 2 : 1;
       const stepStart =
@@ -369,7 +450,9 @@ namespace gdjs {
       Jolt.destroy(physics3DSharedData._tempRVec3);
       Jolt.destroy(physics3DSharedData._tempQuat);
       Jolt.destroy(physics3DSharedData._activeBodyIds);
+      Jolt.destroy(physics3DSharedData._pendingBodyIds);
       physics3DSharedData._behaviorsByBodyId.clear();
+      physics3DSharedData.releaseAllSharedShapes();
       Jolt.destroy(physics3DSharedData.jolt);
       runtimeScene.physics3DSharedData = null;
     }
@@ -435,6 +518,8 @@ namespace gdjs {
 
     private _destroyedDuringFrameLogic: boolean = false;
     _body: Jolt.Body | null = null;
+    private _shapeCacheKey: string | null = null;
+    private _pendingShapeCacheKey: string | null = null;
     /**
      * When set to `true` the body will be recreated before the next physics step.
      */
@@ -784,6 +869,19 @@ namespace gdjs {
     }
 
     createShape(): Jolt.Shape {
+      const cacheKey = this._getBoxShapeCacheKey();
+      if (cacheKey) {
+        this._updateBoxShapeHalfExtents();
+        this._pendingShapeCacheKey = cacheKey;
+        return this._sharedData.acquireSharedShape(cacheKey, () =>
+          this._createShapeWithoutCache()
+        );
+      }
+      this._pendingShapeCacheKey = null;
+      return this._createShapeWithoutCache();
+    }
+
+    private _createShapeWithoutCache(): Jolt.Shape {
       const surfaceShape = this._createSurfaceShape();
       if (surfaceShape) {
         return surfaceShape;
@@ -807,17 +905,102 @@ namespace gdjs {
           ),
           rotatedShapeSettings
         );
-      const shape = offsetCenterShapeSettings.Create().Get();
+      const shape = this._createShapeFromSettings(offsetCenterShapeSettings);
       Jolt.destroy(offsetCenterShapeSettings);
+      Jolt.destroy(rotatedShapeSettings);
       return shape;
     }
 
     createShapeWithoutMassCenterOffset(): Jolt.Shape {
       const rotatedShapeSettings =
         this._createNewShapeSettingsWithoutMassCenterOffset();
-      const shape = rotatedShapeSettings.Create().Get();
+      const shape = this._createShapeFromSettings(rotatedShapeSettings);
       Jolt.destroy(rotatedShapeSettings);
       return shape;
+    }
+
+    private _createShapeFromSettings(settings: Jolt.ShapeSettings): Jolt.Shape {
+      const result = settings.Create();
+      const shape = result.Get();
+      shape.AddRef();
+      Jolt.destroy(result);
+      return shape;
+    }
+
+    private _getBoxShapeCacheKey(): string | null {
+      if (this._shape !== 'Box' || this.owner.getSurface()) return null;
+      return JSON.stringify([
+        this._shape,
+        this.owner3D.getWidth(),
+        this.owner3D.getHeight(),
+        this.owner3D.getDepth(),
+        this.shapeScale,
+        this.shapeDimensionA,
+        this.shapeDimensionB,
+        this.shapeDimensionC,
+        this.shapeOrientation,
+        this.shapeOffsetX,
+        this.shapeOffsetY,
+        this.shapeOffsetZ,
+        this.massCenterOffsetX,
+        this.massCenterOffsetY,
+        this.massCenterOffsetZ,
+        this.density,
+        this._sharedData.worldInvScale,
+      ]);
+    }
+
+    private _updateBoxShapeHalfExtents(): void {
+      let width = this.owner3D.getWidth() * this._sharedData.worldInvScale;
+      let height = this.owner3D.getHeight() * this._sharedData.worldInvScale;
+      let depth = this.owner3D.getDepth() * this._sharedData.worldInvScale;
+      if (this.shapeOrientation === 'X') {
+        const swap = depth;
+        depth = width;
+        width = swap;
+      } else if (this.shapeOrientation === 'Y') {
+        const swap = depth;
+        depth = height;
+        height = swap;
+      }
+      const scale = this.shapeScale * this._sharedData.worldInvScale;
+      const onePixel = this._sharedData.worldInvScale;
+      this._shapeHalfWidth =
+        (this.shapeDimensionA > 0
+          ? this.shapeDimensionA * scale
+          : width > 0
+            ? width
+            : onePixel) / 2;
+      this._shapeHalfHeight =
+        (this.shapeDimensionB > 0
+          ? this.shapeDimensionB * scale
+          : height > 0
+            ? height
+            : onePixel) / 2;
+      this._shapeHalfDepth =
+        (this.shapeDimensionC > 0
+          ? this.shapeDimensionC * scale
+          : depth > 0
+            ? depth
+            : onePixel) / 2;
+    }
+
+    releaseShapeAfterUse(shape: Jolt.Shape): void {
+      shape.Release();
+      const previousCacheKey = this._shapeCacheKey;
+      this._shapeCacheKey = this._pendingShapeCacheKey;
+      this._pendingShapeCacheKey = null;
+      if (previousCacheKey) {
+        this._sharedData.releaseSharedShape(previousCacheKey);
+      }
+    }
+
+    releaseCurrentShape(): void {
+      if (this._shapeCacheKey) {
+        this._sharedData.releaseSharedShape(this._shapeCacheKey);
+        this._shapeCacheKey = null;
+      }
+      this._pendingShapeCacheKey = null;
     }
 
     private _createNewShapeSettingsWithoutMassCenterOffset(): Jolt.RotatedTranslatedShapeSettings {
@@ -1035,7 +1218,7 @@ namespace gdjs {
           : this.getQuat(0, 0, 0, 1),
         surfaceShapeSettings
       );
-      const shape = shapeSettings.Create().Get();
+      const shape = this._createShapeFromSettings(shapeSettings);
       Jolt.destroy(shapeSettings);
       if (heightField) {
         this._heightFieldShape = Jolt.castObject(
@@ -1507,6 +1690,7 @@ namespace gdjs {
       if (this._body === null) {
         this._createBody();
       }
+      this._sharedData.flushPendingBodyAdditions();
       return this._body!;
     }
 
@@ -1654,7 +1838,7 @@ namespace gdjs {
       this._objectOldRotationZ = this.owner3D.getAngle();
     }
 
-    updateBodyFromObject() {
+    updateBodyFromObject(timeDelta: float = 0) {
       if (this._body === null) {
         if (!this._createBody()) return;
       }
@@ -1680,7 +1864,7 @@ namespace gdjs {
         this._recreateShape();
       }
 
-      this.bodyUpdater.updateBodyFromObject();
+      this.bodyUpdater.updateBodyFromObject(timeDelta);
     }
 
     hasCustomShapeDimension() {
@@ -2635,7 +2819,7 @@ namespace gdjs {
     export interface BodyUpdater {
       createAndAddBody(): Jolt.Body | null;
       updateObjectFromBody(): void;
-      updateBodyFromObject(): void;
+      updateBodyFromObject(timeDelta?: float): void;
       recreateShape(): void;
       destroyBody(): void;
     }
@@ -2666,6 +2850,7 @@ namespace gdjs {
               : Jolt.EMotionType_Dynamic,
           behavior.getBodyLayer()
         );
+        behavior.releaseShapeAfterUse(shape);
         bodyCreationSettings.mMotionQuality = behavior.bullet
           ? Jolt.EMotionQuality_LinearCast
           : Jolt.EMotionQuality_Discrete;
@@ -2689,8 +2874,7 @@ namespace gdjs {
         const bodyInterface = _sharedData.bodyInterface;
         const body = bodyInterface.CreateBody(bodyCreationSettings);
         Jolt.destroy(bodyCreationSettings);
-
-        bodyInterface.AddBody(body.GetID(), Jolt.EActivation_Activate);
+        _sharedData.queueBodyAddition(body);
         return body;
       }
 
@@ -2708,7 +2892,7 @@ namespace gdjs {
         }
       }
 
-      updateBodyFromObject() {
+      updateBodyFromObject(timeDelta: float = 0) {
         const { behavior } = this;
         const { owner3D, _sharedData } = behavior;
         if (behavior._body === null) {
@@ -2724,12 +2908,29 @@ namespace gdjs {
           this.behavior._objectOldRotationY !== owner3D.getRotationY() ||
           this.behavior._objectOldRotationZ !== owner3D.getAngle()
         ) {
-          _sharedData.bodyInterface.SetPositionAndRotationWhenChanged(
-            body.GetID(),
-            this.behavior._getPhysicsPosition(_sharedData.getRVec3(0, 0, 0)),
-            this.behavior._getPhysicsRotation(_sharedData.getQuat(0, 0, 0, 1)),
-            Jolt.EActivation_Activate
+          const bodyId = body.GetID();
+          const position = this.behavior._getPhysicsPosition(
+            _sharedData.getRVec3(0, 0, 0)
           );
+          const rotation = this.behavior._getPhysicsRotation(
+            _sharedData.getQuat(0, 0, 0, 1)
+          );
+          if (behavior.isKinematic() && timeDelta > 0) {
+            _sharedData.bodyInterface.MoveKinematic(
+              bodyId,
+              position,
+              rotation,
+              timeDelta
+            );
+          } else {
+            _sharedData.bodyInterface.SetPositionAndRotationWhenChanged(
+              bodyId,
+              position,
+              rotation,
+              Jolt.EActivation_Activate
+            );
+          }
+          Jolt.destroy(bodyId);
         }
       }
 
@@ -2742,21 +2943,32 @@ namespace gdjs {
         const body = behavior._body!;
 
         const bodyInterface = _sharedData.bodyInterface;
+        const shape = behavior.createShape();
         bodyInterface.SetShape(
           body.GetID(),
-          behavior.createShape(),
+          shape,
           true,
           Jolt.EActivation_Activate
         );
+        behavior.releaseShapeAfterUse(shape);
       }
 
       destroyBody() {
         const { behavior } = this;
         const { _sharedData } = behavior;
         if (behavior._body !== null) {
+          const bodyId = behavior._body.GetID();
           _sharedData.unregisterBody(behavior._body);
-          _sharedData.bodyInterface.RemoveBody(behavior._body.GetID());
-          _sharedData.bodyInterface.DestroyBody(behavior._body.GetID());
+          if (_sharedData.bodyInterface.IsAdded(bodyId)) {
+            _sharedData.bodyInterface.RemoveBody(bodyId);
+          } else {
+            _sharedData.cancelPendingBodyAddition(
+              bodyId.GetIndexAndSequenceNumber()
+            );
+          }
+          _sharedData.bodyInterface.DestroyBody(bodyId);
+          Jolt.destroy(bodyId);
+          behavior.releaseCurrentShape();
           behavior._body = null;
         }
       }
