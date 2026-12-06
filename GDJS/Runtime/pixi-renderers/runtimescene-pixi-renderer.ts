@@ -126,6 +126,7 @@ namespace gdjs {
 
           const runtimeLayerRenderer = runtimeLayer.getRenderer();
           const runtimeLayerRenderingType = runtimeLayer.getRenderingType();
+          gdjs.InstanceBatcher.flush(runtimeLayerRenderer.getThreeGroup());
 
           if (!this._shouldRenderLayerIn3D(runtimeLayer)) {
             // Render a layer with 2D rendering (PixiJS).

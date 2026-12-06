@@ -167,9 +167,29 @@ namespace gdjs {
     const dstBottomY = canvasHeight - dstBottom;
 
     draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
-    drawSlice(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop, 'x');
+    drawSlice(
+      left,
+      0,
+      srcCenterWidth,
+      top,
+      dstLeft,
+      0,
+      centerWidth,
+      dstTop,
+      'x'
+    );
     draw(srcRightX, 0, right, top, dstRightX, 0, dstRight, dstTop);
-    drawSlice(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight, 'y');
+    drawSlice(
+      0,
+      top,
+      left,
+      srcCenterHeight,
+      0,
+      dstTop,
+      dstLeft,
+      centerHeight,
+      'y'
+    );
     drawSlice(
       left,
       top,
@@ -357,6 +377,7 @@ namespace gdjs {
     }
 
     updateTint() {
+      this.removeFromInstanceBatch();
       const tints: number[] = [];
 
       const normalizedTint = gdjs
@@ -375,16 +396,69 @@ namespace gdjs {
         'color',
         new THREE.BufferAttribute(new Float32Array(tints), 3)
       );
+      this.tryAddToBatch();
     }
     updateShadowCasting() {
       this._boxMesh.castShadow = this._cube3DRuntimeObject._isCastingShadow;
+      this.refreshBatch();
     }
     updateShadowReceiving() {
       this._boxMesh.receiveShadow =
         this._cube3DRuntimeObject._isReceivingShadow;
+      this.refreshBatch();
+    }
+
+    private refreshBatch(): void {
+      const wasBatched = !!this.getInstanceBatch();
+      if (!wasBatched) return;
+      this.removeFromInstanceBatch();
+      this.tryAddToBatch();
+    }
+
+    override tryAddToInstanceBatch(): void {
+      this.tryAddToBatch();
+    }
+
+    canBeInstanced(): boolean {
+      for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
+        if (
+          this._cube3DRuntimeObject.isPanelSpriteEnabledOnFaceAtIndex(
+            faceIndex
+          ) ||
+          this._cube3DRuntimeObject.shouldRepeatTextureOnFaceAtIndex(faceIndex)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private tryAddToBatch(): void {
+      if (this.getInstanceBatch()) return;
+      const runtimeObject = this._cube3DRuntimeObject;
+      if (runtimeObject.isHidden()) return;
+      const physicsBehavior = runtimeObject.getBehavior('Physics3DBehavior');
+      if (
+        physicsBehavior &&
+        !(
+          physicsBehavior as gdjs.RuntimeBehavior & { isStatic?: () => boolean }
+        ).isStatic?.()
+      )
+        return;
+      const layerRenderer = runtimeObject
+        .getInstanceContainer()
+        .getLayer(runtimeObject.getLayer())
+        .getRenderer();
+      const parent = layerRenderer.getThreeGroup();
+      if (!parent) return;
+      if (gdjs.InstanceBatcher.get(parent).register(this, this._boxMesh)) {
+        parent.remove(this._boxMesh);
+      }
     }
 
     updateFace(faceIndex: integer) {
+      const wasBatched = !!this.getInstanceBatch();
+      if (wasBatched) this.removeFromInstanceBatch();
       const materialIndex = faceIndexToMaterialIndex[faceIndex];
       if (materialIndex === undefined) return;
 
@@ -399,6 +473,7 @@ namespace gdjs {
       if (this._cube3DRuntimeObject.isFaceAtIndexVisible(faceIndex)) {
         this.updateTextureUvMapping(faceIndex);
       }
+      if (wasBatched) this.tryAddToBatch();
     }
 
     /** front/back: width x height, left/right: depth x height, top/bottom: width x depth. */
@@ -412,6 +487,8 @@ namespace gdjs {
     }
 
     updateSize(): void {
+      const wasBatched = !!this.getInstanceBatch();
+      if (wasBatched) this.removeFromInstanceBatch();
       super.updateSize();
       // The 9-slice canvases must be regenerated when the face sizes change.
       for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
@@ -422,10 +499,12 @@ namespace gdjs {
         }
       }
       this.updateTextureUvMapping();
+      if (wasBatched) this.tryAddToBatch();
     }
 
     /** Release the canvases generated for panel sprite faces. */
     dispose(): void {
+      this.removeFromInstanceBatch();
       for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
         if (this._panelSpriteTextures[faceIndex]) {
           this._panelSpriteTextures[faceIndex]!.dispose();

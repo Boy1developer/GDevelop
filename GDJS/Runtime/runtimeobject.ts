@@ -833,6 +833,9 @@ namespace gdjs {
       const rendererObject3D = this.get3DRendererObject();
       if (rendererObject3D) {
         theLayer.getRenderer().remove3DRendererObject(rendererObject3D);
+        if (this instanceof gdjs.RuntimeObject3D) {
+          this.getRenderer().onDeletedFromScene();
+        }
       }
       const game = this._runtimeScene.getGame();
       for (let j = 0, lenj = this._behaviors.length; j < lenj; ++j) {
@@ -1154,6 +1157,9 @@ namespace gdjs {
       if (rendererObject3D) {
         oldLayer.getRenderer().remove3DRendererObject(rendererObject3D);
         newLayer.getRenderer().add3DRendererObject(rendererObject3D);
+        if (this instanceof gdjs.RuntimeObject3D) {
+          this.getRenderer().onLayerChanged(layer);
+        }
       }
     }
 

@@ -3,6 +3,8 @@ namespace gdjs {
   export abstract class RuntimeObject3DRenderer {
     protected _object: gdjs.RuntimeObject3D;
     private _threeObject3D: THREE.Object3D;
+    private _instanceBatch: gdjs.InstanceBatch | null = null;
+    private _instanceBatchSlot: integer = -1;
     private _basis: Basis | null = null;
     private static matrix4: THREE.Matrix4 | null = null;
 
@@ -27,12 +29,41 @@ namespace gdjs {
       return this._threeObject3D;
     }
 
+    setInstanceBatch(batch: gdjs.InstanceBatch | null, slot: integer): void {
+      this._instanceBatch = batch;
+      this._instanceBatchSlot = slot;
+    }
+
+    getInstanceBatchSlot(): integer {
+      return this._instanceBatchSlot;
+    }
+
+    getInstanceBatch(): gdjs.InstanceBatch | null {
+      return this._instanceBatch;
+    }
+
+    updateInstanceBatch(): void {
+      if (!this._instanceBatch) return;
+      this._threeObject3D.updateMatrix();
+      this._instanceBatch.update(
+        this._instanceBatchSlot,
+        this._threeObject3D.matrix
+      );
+    }
+
+    removeFromInstanceBatch(): void {
+      if (this._instanceBatch) {
+        this._instanceBatch.remove(this._instanceBatchSlot);
+      }
+    }
+
     updatePosition() {
       this._threeObject3D.position.set(
         this._object.getX() + this._object.getWidth() / 2,
         this._object.getY() + this._object.getHeight() / 2,
         this._object.getZ() + this._object.getDepth() / 2
       );
+      this.updateInstanceBatch();
     }
 
     updateRotation() {
@@ -42,6 +73,7 @@ namespace gdjs {
         gdjs.toRad(this._object.angle)
       );
       this.invalidateRotation();
+      this.updateInstanceBatch();
     }
 
     updateSize() {
@@ -52,10 +84,35 @@ namespace gdjs {
         object.isFlippedZ() ? -object.getDepth() : object.getDepth()
       );
       this.updatePosition();
+      this.updateInstanceBatch();
     }
 
     updateVisibility() {
       this._threeObject3D.visible = !this._object.isHidden();
+      if (this._instanceBatch) {
+        this.removeFromInstanceBatch();
+      } else if (!this._object.isHidden()) {
+        this.tryAddToInstanceBatch();
+      }
+    }
+
+    tryAddToInstanceBatch(): void {}
+
+    onLayerChanged(layerName: string): void {
+      if (this._instanceBatch) this.removeFromInstanceBatch();
+      const layerRenderer = this._object
+        .getInstanceContainer()
+        .getLayer(layerName)
+        .getRenderer();
+      const parent = layerRenderer.getThreeGroup();
+      if (parent) {
+        parent.add(this._threeObject3D);
+        this.tryAddToInstanceBatch();
+      }
+    }
+
+    onDeletedFromScene(): void {
+      this.removeFromInstanceBatch();
     }
 
     invalidateRotation(): void {
