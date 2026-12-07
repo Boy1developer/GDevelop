@@ -32,6 +32,7 @@ namespace gdjs {
       isCastingShadow: boolean;
       isReceivingShadow: boolean;
       materialType: 'Basic' | 'StandardWithoutMetalness';
+      allowInstancing?: boolean;
     } & Cube3DPanelSpriteProperties;
   }
   type FaceName = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
@@ -148,6 +149,7 @@ namespace gdjs {
     _tint: string;
     _isCastingShadow: boolean = true;
     _isReceivingShadow: boolean = true;
+    _allowInstancing: boolean = true;
 
     constructor(
       instanceContainer: gdjs.RuntimeInstanceContainer,
@@ -217,6 +219,7 @@ namespace gdjs {
       this._tint = objectData.content.tint || '255;255;255';
       this._isCastingShadow = objectData.content.isCastingShadow || false;
       this._isReceivingShadow = objectData.content.isReceivingShadow || false;
+      this._allowInstancing = objectData.content.allowInstancing !== false;
 
       this._materialType = this._convertMaterialType(
         objectData.content.materialType
@@ -357,6 +360,12 @@ namespace gdjs {
       }
       this._faceResourceNames[faceIndex] = resourceName;
       this._renderer.updateFace(faceIndex);
+    }
+
+    setAllowInstancing(allow: boolean): void {
+      if (this._allowInstancing === allow) return;
+      this._allowInstancing = allow;
+      this._renderer.updateInstancingEligibility();
     }
 
     setColor(tint: string): void {
@@ -596,7 +605,7 @@ namespace gdjs {
             Object.keys(newSettings) as Array<
               keyof gdjs.Cube3DPanelSpriteFaceSettings
             >
-          ).some(key => newSettings[key] !== oldSettings[key])
+          ).some((key) => newSettings[key] !== oldSettings[key])
         ) {
           this.setPanelSpriteFaceSettings(faceName, newSettings);
         }
@@ -636,6 +645,14 @@ namespace gdjs {
         newObjectData.content.isReceivingShadow
       ) {
         this.updateShadowReceiving(newObjectData.content.isReceivingShadow);
+      }
+      if (
+        oldObjectData.content.allowInstancing !==
+        newObjectData.content.allowInstancing
+      ) {
+        this.setAllowInstancing(
+          newObjectData.content.allowInstancing !== false
+        );
       }
 
       return true;

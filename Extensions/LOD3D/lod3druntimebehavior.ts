@@ -343,7 +343,8 @@ namespace gdjs {
     private sleep(want: boolean): void {
       if (want === this.asleep) return;
       const behaviors = (this.owner as any).getBehaviors?.() as
-        gdjs.RuntimeBehavior[] | undefined;
+        | gdjs.RuntimeBehavior[]
+        | undefined;
       if (want) {
         this.pausedBehaviors = [];
         if (this._pausePhysics)
@@ -480,6 +481,7 @@ namespace gdjs {
         this.level = next;
         return;
       }
+      if (next === this.level) return;
       const ratio =
         next === LODLevel.Medium
           ? this._mediumQuality / 100
@@ -498,11 +500,23 @@ namespace gdjs {
         return;
       }
       manager.builds += missing;
-      for (const record of this.meshes)
+      const renderer = (this.owner as any).getRenderer?.();
+      const root = renderer?.get3DRendererObject?.();
+      const wasBatched = !!renderer?.getInstanceBatch?.();
+      if (wasBatched) renderer.removeFromInstanceBatch(true);
+      for (const record of this.meshes) {
         record.mesh.geometry =
           next === LODLevel.High
             ? record.original
             : simplify(record.original, ratio, manager) || record.original;
+      }
+      if (root) {
+        root.updateMatrixWorld(true);
+        root.traverse((node: any) => {
+          if (node.isMesh) node.updateMatrix();
+        });
+      }
+      if (wasBatched) renderer.tryAddToInstanceBatch?.();
       this.level = next;
     }
     onDeActivate(): void {
@@ -514,7 +528,11 @@ namespace gdjs {
       this.pausedBehaviors = [];
     }
     private restore(): void {
+      const renderer = (this.owner as any).getRenderer?.();
+      const wasBatched = !!renderer?.getInstanceBatch?.();
+      if (wasBatched) renderer.removeFromInstanceBatch(true);
       for (const m of this.meshes || []) m.mesh.geometry = m.original;
+      if (wasBatched) renderer.tryAddToInstanceBatch?.();
       if (this.hiddenByLOD) this.owner.hide(false);
       this.hiddenByLOD = false;
       if (this.asleep) this.sleep(false);

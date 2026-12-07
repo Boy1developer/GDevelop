@@ -1962,6 +1962,11 @@ namespace gdjs {
       return this.shapeScale;
     }
 
+    setMeshColliderTypeFromAction(meshColliderType: string): void {
+      if (this._shape !== 'Mesh') return;
+      this.setMeshColliderType(meshColliderType);
+    }
+
     setMeshColliderType(meshColliderType: string): void {
       if (
         meshColliderType !== 'Auto' &&
@@ -1995,6 +2000,31 @@ namespace gdjs {
       const normalizedMaxHulls = Math.max(1, Math.min(32, maxHulls));
       if (this.meshColliderMaxHulls === normalizedMaxHulls) return;
       this.meshColliderMaxHulls = normalizedMaxHulls;
+      this._needToRecreateShape = true;
+    }
+
+    getColliderShape(): string {
+      return this._shape;
+    }
+
+    setColliderShape(shape: string): void {
+      const allowedShapes = [
+        'Auto',
+        'Box',
+        'Sphere',
+        'Capsule',
+        'Cylinder',
+        'Mesh',
+      ];
+      if (!allowedShapes.includes(shape)) return;
+      const resolvedShape =
+        shape === 'Auto' ? (isModel3D(this.owner) ? 'Mesh' : 'Box') : shape;
+      if (this._shape === resolvedShape) return;
+      this._shape = resolvedShape;
+      this._needToRecreateShape = true;
+    }
+
+    rebuildCollider(): void {
       this._needToRecreateShape = true;
     }
 
@@ -2343,6 +2373,8 @@ namespace gdjs {
         return;
       }
       this.bodyType = bodyType;
+      const renderer = (this.owner as gdjs.RuntimeObject3D).getRenderer();
+      renderer.refreshInstanceBatchEligibility();
       if (this._body) {
         this.recreateBody();
       }

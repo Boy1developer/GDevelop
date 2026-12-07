@@ -3,10 +3,18 @@ namespace gdjs {
   export abstract class RuntimeObject3DRenderer {
     protected _object: gdjs.RuntimeObject3D;
     private _threeObject3D: THREE.Object3D;
-    private _instanceBatch: gdjs.InstanceBatch | null = null;
+    protected _instanceBatch: gdjs.InstanceBatch | null = null;
     private _instanceBatchSlot: integer = -1;
+    private _instanceBatchCell: string | null = null;
+    protected _instanceBatchParent: THREE.Object3D | null = null;
+    private _instanceBatchKey: string | null = null;
     private _basis: Basis | null = null;
     private static matrix4: THREE.Matrix4 | null = null;
+    private static scratchPosition = new THREE.Vector3();
+    private static scratchMatrix = new THREE.Matrix4();
+    private static _getScratchPosition(): THREE.Vector3 {
+      return gdjs.RuntimeObject3DRenderer.scratchPosition;
+    }
 
     constructor(
       runtimeObject: gdjs.RuntimeObject3D,
@@ -29,6 +37,10 @@ namespace gdjs {
       return this._threeObject3D;
     }
 
+    getRuntimeObject(): gdjs.RuntimeObject3D {
+      return this._object;
+    }
+
     setInstanceBatch(batch: gdjs.InstanceBatch | null, slot: integer): void {
       this._instanceBatch = batch;
       this._instanceBatchSlot = slot;
@@ -38,23 +50,124 @@ namespace gdjs {
       return this._instanceBatchSlot;
     }
 
+    setInstanceBatchCell(cell: string | null): void {
+      this._instanceBatchCell = cell;
+    }
+
+    setInstanceBatchKey(key: string | null): void {
+      this._instanceBatchKey = key;
+    }
+
+    setInstanceBatchParent(parent: THREE.Object3D | null): void {
+      this._instanceBatchParent = parent;
+    }
+
+    restoreSourceMeshFromInstanceBatch(): void {
+      const layerRenderer = this._object
+        .getInstanceContainer()
+        .getLayer(this._object.getLayer())
+        .getRenderer();
+      const parent = layerRenderer.getThreeGroup();
+      if (parent && !this._object.isHidden() && !this._threeObject3D.parent) {
+        parent.add(this._threeObject3D);
+      }
+      this.setInstanceBatch(null, -1);
+      this._instanceBatchCell = null;
+    }
+
+    setSourceMeshVisibleInFallback(visible: boolean): void {
+      const layerRenderer = this._object
+        .getInstanceContainer()
+        .getLayer(this._object.getLayer())
+        .getRenderer();
+      const parent = layerRenderer.getThreeGroup();
+      if (visible && parent && !this._object.isHidden()) {
+        if (!this._threeObject3D.parent) parent.add(this._threeObject3D);
+        this._threeObject3D.visible = true;
+      } else {
+        this._threeObject3D.visible = false;
+        if (this._threeObject3D.parent) {
+          this._threeObject3D.parent.remove(this._threeObject3D);
+        }
+      }
+    }
+
+    getRuntimeScene(): gdjs.RuntimeScene {
+      return this._object.getInstanceContainer().getScene();
+    }
+
     getInstanceBatch(): gdjs.InstanceBatch | null {
       return this._instanceBatch;
     }
 
     updateInstanceBatch(): void {
-      if (!this._instanceBatch) return;
+      if (!this._instanceBatch) {
+        this.tryAddToInstanceBatch();
+        return;
+      }
       this._threeObject3D.updateMatrix();
+      const position = gdjs.RuntimeObject3DRenderer._getScratchPosition();
+      position.setFromMatrixPosition(this._threeObject3D.matrix);
+      const layerRenderer = this._object
+        .getInstanceContainer()
+        .getLayer(this._object.getLayer())
+        .getRenderer();
+      const parent = layerRenderer.getThreeGroup();
+      if (parent) {
+        parent.updateMatrixWorld(true);
+        position.applyMatrix4(parent.matrixWorld);
+      }
+      const cellSize = gdjs.InstanceBatcher.getCellSize(parent);
+      const nextKeySuffix = `${Math.floor(position.x / cellSize)},${Math.floor(position.y / cellSize)},${Math.floor(position.z / cellSize)}`;
+      if (
+        this._instanceBatchCell !== nextKeySuffix ||
+        this._instanceBatchKey?.split('|').slice(3, 4)[0] !== nextKeySuffix
+      ) {
+        this.removeFromInstanceBatch(true);
+        this.tryAddToInstanceBatch();
+        return;
+      }
+      gdjs.RuntimeObject3DRenderer.scratchMatrix.copy(
+        this._threeObject3D.matrix
+      );
+      if (this._object instanceof gdjs.Model3DRuntimeObject) {
+        this._threeObject3D.updateMatrixWorld(true);
+        gdjs.RuntimeObject3DRenderer.scratchMatrix.copy(
+          this._threeObject3D.matrixWorld
+        );
+        gdjs.RuntimeObject3DRenderer.scratchMatrix.premultiply(
+          gdjs.InstanceBatcher.getParentInverseMatrix(parent)
+        );
+      }
       this._instanceBatch.update(
         this._instanceBatchSlot,
-        this._threeObject3D.matrix
+        gdjs.RuntimeObject3DRenderer.scratchMatrix
       );
     }
 
-    removeFromInstanceBatch(): void {
-      if (this._instanceBatch) {
-        this._instanceBatch.remove(this._instanceBatchSlot);
+    removeFromInstanceBatch(restoreSourceMesh: boolean = false): void {
+      if (!this._instanceBatch) return;
+      this._instanceBatch.remove(this._instanceBatchSlot);
+      this._instanceBatchParent = null;
+      if (restoreSourceMesh) {
+        const layerRenderer = this._object
+          .getInstanceContainer()
+          .getLayer(this._object.getLayer())
+          .getRenderer();
+        const parent = layerRenderer.getThreeGroup();
+        if (parent && !this._threeObject3D.parent) {
+          parent.add(this._threeObject3D);
+        }
       }
+    }
+
+    refreshInstanceBatchEligibility(): void {
+      if (this._instanceBatch) this.removeFromInstanceBatch(true);
+      else if (this._instanceBatchParent) {
+        gdjs.InstanceBatcher.unregisterOwner(this._instanceBatchParent, this);
+      }
+      this._instanceBatchParent = null;
+      this.tryAddToInstanceBatch();
     }
 
     updatePosition() {
@@ -90,7 +203,7 @@ namespace gdjs {
     updateVisibility() {
       this._threeObject3D.visible = !this._object.isHidden();
       if (this._instanceBatch) {
-        this.removeFromInstanceBatch();
+        this.removeFromInstanceBatch(!this._object.isHidden());
       } else if (!this._object.isHidden()) {
         this.tryAddToInstanceBatch();
       }
@@ -112,7 +225,13 @@ namespace gdjs {
     }
 
     onDeletedFromScene(): void {
-      this.removeFromInstanceBatch();
+      const parent = this._instanceBatchParent;
+      const wasBatched = !!this._instanceBatch;
+      if (wasBatched) this.removeFromInstanceBatch();
+      if (parent && !wasBatched) {
+        gdjs.InstanceBatcher.unregisterOwner(parent, this);
+      }
+      this._instanceBatchParent = null;
     }
 
     invalidateRotation(): void {

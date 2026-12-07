@@ -377,7 +377,8 @@ namespace gdjs {
     }
 
     updateTint() {
-      this.removeFromInstanceBatch();
+      const wasBatched = !!this.getInstanceBatch();
+      if (wasBatched) this.removeFromInstanceBatch();
       const tints: number[] = [];
 
       const normalizedTint = gdjs
@@ -396,7 +397,7 @@ namespace gdjs {
         'color',
         new THREE.BufferAttribute(new Float32Array(tints), 3)
       );
-      this.tryAddToBatch();
+      if (wasBatched) this.tryAddToBatch();
     }
     updateShadowCasting() {
       this._boxMesh.castShadow = this._cube3DRuntimeObject._isCastingShadow;
@@ -409,17 +410,31 @@ namespace gdjs {
     }
 
     private refreshBatch(): void {
-      const wasBatched = !!this.getInstanceBatch();
-      if (!wasBatched) return;
-      this.removeFromInstanceBatch();
-      this.tryAddToBatch();
+      const parent = this._boxMesh.parent || this._instanceBatchParent;
+      if (gdjs.InstanceBatcher.refreshOwner(parent, this, this._boxMesh)) {
+        if (parent) parent.remove(this._boxMesh);
+      } else if (!this._instanceBatch) {
+        this.setSourceMeshVisibleInFallback(true);
+      }
     }
 
     override tryAddToInstanceBatch(): void {
       this.tryAddToBatch();
     }
 
+    updateInstancingEligibility(): void {
+      const parent = this._boxMesh.parent;
+      if (gdjs.InstanceBatcher.refreshOwner(parent, this, this._boxMesh)) {
+        if (parent) parent.remove(this._boxMesh);
+      } else if (!this.getInstanceBatch()) {
+        this.setSourceMeshVisibleInFallback(true);
+      }
+    }
+
     canBeInstanced(): boolean {
+      if (!this._cube3DRuntimeObject._allowInstancing) {
+        return false;
+      }
       for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
         if (
           this._cube3DRuntimeObject.isPanelSpriteEnabledOnFaceAtIndex(
@@ -443,16 +458,19 @@ namespace gdjs {
         !(
           physicsBehavior as gdjs.RuntimeBehavior & { isStatic?: () => boolean }
         ).isStatic?.()
-      )
+      ) {
         return;
+      }
       const layerRenderer = runtimeObject
         .getInstanceContainer()
         .getLayer(runtimeObject.getLayer())
         .getRenderer();
       const parent = layerRenderer.getThreeGroup();
       if (!parent) return;
-      if (gdjs.InstanceBatcher.get(parent).register(this, this._boxMesh)) {
+      if (gdjs.InstanceBatcher.registerOwner(parent, this, this._boxMesh)) {
         parent.remove(this._boxMesh);
+      } else if (!this._cube3DRuntimeObject._allowInstancing) {
+        this.setSourceMeshVisibleInFallback(true);
       }
     }
 

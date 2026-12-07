@@ -14,14 +14,7 @@
  */
 
 /** The faces of a 3D box, in the order used by the runtime object. */
-const cube3DFaceNames = [
-  'front',
-  'back',
-  'left',
-  'right',
-  'top',
-  'bottom',
-];
+const cube3DFaceNames = ['front', 'back', 'left', 'right', 'top', 'bottom'];
 
 /** Suffixes of the numeric panel sprite properties of a face. */
 const cube3DPanelSpriteNumberSuffixes = [
@@ -150,18 +143,19 @@ const drawPanelSpriteFaceToCanvas = (
   // Top-left corner, top edge, top-right corner.
   draw(0, 0, left, top, 0, 0, dstLeft, dstTop);
   drawSlice(left, 0, srcCenterWidth, top, dstLeft, 0, centerWidth, dstTop, 'x');
-  draw(
-    srcRightX,
-    0,
-    right,
-    top,
-    dstRightX,
-    0,
-    dstRight,
-    dstTop
-  );
+  draw(srcRightX, 0, right, top, dstRightX, 0, dstRight, dstTop);
   // Left edge, center, right edge.
-  drawSlice(0, top, left, srcCenterHeight, 0, dstTop, dstLeft, centerHeight, 'y');
+  drawSlice(
+    0,
+    top,
+    left,
+    srcCenterHeight,
+    0,
+    dstTop,
+    dstLeft,
+    centerHeight,
+    'y'
+  );
   drawSlice(
     left,
     top,
@@ -233,6 +227,37 @@ module.exports = {
     extension
       .addInstructionOrExpressionGroupMetadata(_('3D'))
       .setIcon('res/conditions/3d_box.svg');
+
+    extension
+      .registerProperty('automaticInstancing')
+      .setLabel(_('Enable automatic 3D instancing'))
+      .setDescription(
+        _(
+          'Automatically batch compatible static 3D objects to reduce draw calls.'
+        )
+      )
+      .setType('boolean')
+      .setValue('true');
+
+    extension
+      .registerProperty('instanceChunkSize')
+      .setLabel(_('3D instancing chunk size'))
+      .setDescription(
+        _(
+          'World-space size of each instance batch cell (recommended: 3200–12800).'
+        )
+      )
+      .setType('number')
+      .setValue('6400');
+
+    extension
+      .registerProperty('maxInstancesPerBatch')
+      .setLabel(_('Maximum instances per 3D batch'))
+      .setDescription(
+        _('Maximum object count in each compatible instance batch (64–8192).')
+      )
+      .setType('number')
+      .setValue('2048');
 
     {
       const base3D = extension
@@ -1186,6 +1211,11 @@ module.exports = {
     const Cube3DObject = new gd.ObjectJsImplementation();
     Cube3DObject.updateProperty = function (propertyName, newValue) {
       const objectContent = this.content;
+      if (propertyName === 'allowInstancing') {
+        objectContent.allowInstancing =
+          newValue !== '0' && newValue !== 'false';
+        return true;
+      }
       if (
         propertyName === 'width' ||
         propertyName === 'height' ||
@@ -1201,7 +1231,7 @@ module.exports = {
         return true;
       }
       if (
-        cube3DPanelSpriteNumberSuffixes.some(suffix =>
+        cube3DPanelSpriteNumberSuffixes.some((suffix) =>
           propertyName.endsWith('FacePanelSprite' + suffix)
         )
       ) {
@@ -1298,6 +1328,18 @@ module.exports = {
       const objectContent = this.content;
       const facesGroup = _('Textures') + ' > ' + _('Faces');
       const tilingGroup = _('Textures') + ' > ' + _('Tiling');
+
+      objectProperties
+        .getOrCreate('allowInstancing')
+        .setValue(objectContent.allowInstancing === false ? 'false' : 'true')
+        .setType('boolean')
+        .setLabel(_('Allow automatic instancing'))
+        .setDescription(
+          _(
+            'When enabled, compatible static cubes can be rendered together to reduce draw calls.'
+          )
+        )
+        .setGroup(_('Performance'));
 
       objectProperties
         .getOrCreate('enableTextureTransparency')
@@ -1646,12 +1688,11 @@ module.exports = {
     };
     // Panel sprite (9-slice) settings, independent for each face. Old projects
     // don't have these fields: they are treated as missing/default everywhere.
-    cube3DFaceNames.forEach(faceName => {
+    cube3DFaceNames.forEach((faceName) => {
       Cube3DObject.content[faceName + 'FacePanelSpriteEnabled'] = false;
       Cube3DObject.content[faceName + 'FacePanelSpriteRepeat'] = false;
-      cube3DPanelSpriteNumberSuffixes.forEach(suffix => {
-        const isSize =
-          suffix === 'DefaultWidth' || suffix === 'DefaultHeight';
+      cube3DPanelSpriteNumberSuffixes.forEach((suffix) => {
+        const isSize = suffix === 'DefaultWidth' || suffix === 'DefaultHeight';
         Cube3DObject.content[faceName + 'FacePanelSprite' + suffix] = isSize
           ? 32
           : 0;
@@ -2153,6 +2194,20 @@ module.exports = {
 
     object
       .addScopedAction(
+        'SetAllowInstancing',
+        _('Allow automatic instancing'),
+        _('Enable or disable automatic instancing for this 3D cube.'),
+        _('Set automatic instancing for _PARAM0_: _PARAM1_'),
+        _('Performance'),
+        'res/conditions/3d_box.svg',
+        'res/conditions/3d_box.svg'
+      )
+      .addParameter('object', _('3D cube'), 'Cube3DObject', false)
+      .addParameter('yesorno', _('Allow instancing'), '', false)
+      .setFunctionName('setAllowInstancing');
+
+    object
+      .addScopedAction(
         'SetTint',
         _('Tint color'),
         _('Change the tint of the cube.'),
@@ -2192,6 +2247,30 @@ module.exports = {
       )
       .addCodeOnlyParameter('currentScene', '')
       .setFunctionName('gdjs.scene3d.renderingStats.getTriangles')
+      .setIncludeFile('Extensions/3D/Scene3DTools.js');
+
+    extension
+      .addExpression(
+        'InstanceBatchCount',
+        _('3D instance batches'),
+        _('Return the number of active 3D instance batches (debug statistic).'),
+        _('3D rendering'),
+        'res/conditions/3d_box.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.scene3d.renderingStats.getInstanceBatchCount')
+      .setIncludeFile('Extensions/3D/Scene3DTools.js');
+
+    extension
+      .addExpression(
+        'InstanceCount',
+        _('3D instances in batches'),
+        _('Return the number of 3D object instances in active batches.'),
+        _('3D rendering'),
+        'res/conditions/3d_box.svg'
+      )
+      .addCodeOnlyParameter('currentScene', '')
+      .setFunctionName('gdjs.scene3d.renderingStats.getInstanceCount')
       .setIncludeFile('Extensions/3D/Scene3DTools.js');
 
     extension
@@ -3589,8 +3668,7 @@ module.exports = {
           const resource = project
             .getResourcesManager()
             .getResource(this._faceResourceNames[faceIndex]);
-          const smooth =
-            !resource || gd.asImageResource(resource).isSmooth();
+          const smooth = !resource || gd.asImageResource(resource).isSmooth();
           const [width, height] = this._getFaceSize(faceIndex);
           const canvas = drawPanelSpriteFaceToCanvas(
             image,
@@ -3823,7 +3901,7 @@ module.exports = {
             const previous = this._panelSpriteFaceSettings[index];
             if (!previous) return true;
             return Object.keys(settings).some(
-              key => settings[key] !== previous[key]
+              (key) => settings[key] !== previous[key]
             );
           })
         ) {

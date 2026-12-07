@@ -1210,6 +1210,66 @@ module.exports = {
       // Body settings
       aut
         .addScopedAction(
+          'SetColliderShape',
+          _('Collider shape'),
+          _('Change the collision shape used by this body.'),
+          _('Set the collider shape of _PARAM0_ to _PARAM2_'),
+          _('Body settings'),
+          'JsPlatform/Extensions/physics3d.svg',
+          'JsPlatform/Extensions/physics3d.svg'
+        )
+        .addParameter('object', _('Object'), '', false)
+        .addParameter('behavior', _('Behavior'), 'Physics3DBehavior')
+        .addParameter(
+          'stringWithSelector',
+          _('Collider shape'),
+          '["Auto", "Box", "Sphere", "Capsule", "Cylinder", "Mesh"]',
+          false
+        )
+        .getCodeExtraInformation()
+        .setFunctionName('setColliderShape');
+
+      aut
+        .addScopedAction(
+          'SetMeshColliderType',
+          _('Mesh collider type'),
+          _(
+            'Change mesh collision cooking, only when the collider shape is Mesh.'
+          ),
+          _('Set the mesh collider type of _PARAM0_ to _PARAM2_'),
+          _('Body settings'),
+          'JsPlatform/Extensions/physics3d.svg',
+          'JsPlatform/Extensions/physics3d.svg'
+        )
+        .addParameter('object', _('Object'), '', false)
+        .addParameter('behavior', _('Behavior'), 'Physics3DBehavior')
+        .addParameter(
+          'stringWithSelector',
+          _('Mesh collider type'),
+          '["Auto", "Triangle Mesh", "Convex Hull", "Convex Decomposition"]',
+          false
+        )
+        .getCodeExtraInformation()
+        .setFunctionName('setMeshColliderTypeFromAction');
+
+      aut
+        .addScopedAction(
+          'RebuildCollider',
+          _('Rebuild collider'),
+          _(
+            'Rebuild the body collision shape from the current object/model geometry.'
+          ),
+          _('Rebuild the collider of _PARAM0_'),
+          _('Body settings'),
+          'JsPlatform/Extensions/physics3d.svg',
+          'JsPlatform/Extensions/physics3d.svg'
+        )
+        .addParameter('object', _('Object'), '', false)
+        .addParameter('behavior', _('Behavior'), 'Physics3DBehavior')
+        .setFunctionName('rebuildCollider');
+
+      aut
+        .addScopedAction(
           'ShapeScale',
           _('Shape scale'),
           _(

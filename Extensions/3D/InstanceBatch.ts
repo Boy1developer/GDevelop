@@ -2,6 +2,11 @@ namespace gdjs {
   export interface InstanceBatchOwner {
     setInstanceBatch(batch: gdjs.InstanceBatch | null, slot: integer): void;
     getInstanceBatchSlot(): integer;
+    restoreSourceMeshFromInstanceBatch?(): void;
+    setSourceMeshVisibleInFallback?(visible: boolean): void;
+    setInstanceBatchKey?(key: string | null): void;
+    setInstanceBatchCell?(cell: string | null): void;
+    setInstanceBatchParent?(parent: THREE.Object3D | null): void;
   }
 
   /** A growable InstancedMesh with swap-removal and dirty-range uploads. */
@@ -35,6 +40,7 @@ namespace gdjs {
         this._material,
         capacity
       );
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.count = this._count;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -51,6 +57,7 @@ namespace gdjs {
         this._grow();
       }
       const slot = this._count++;
+      this.mesh.count = this._count;
       this._owners[slot] = owner;
       this.mesh.setMatrixAt(slot, matrix);
       if (color) {
@@ -74,10 +81,12 @@ namespace gdjs {
       if (slot < 0 || slot >= this._count || !this._owners[slot]) return;
       const owner = this._owners[slot]!;
       const lastSlot = this._count - 1;
+      const lastOwner = this._owners[lastSlot]!;
       owner.setInstanceBatch(null, -1);
+      owner.setInstanceBatchKey?.(null);
+      owner.setInstanceBatchCell?.(null);
       this._onRemove(owner);
       if (slot !== lastSlot) {
-        const lastOwner = this._owners[lastSlot]!;
         this.mesh.getMatrixAt(lastSlot, this._matrix);
         this.mesh.setMatrixAt(slot, this._matrix);
         if (this.mesh.instanceColor) {
@@ -91,6 +100,7 @@ namespace gdjs {
       this._owners[lastSlot] = null;
       this._count--;
       this.mesh.count = this._count;
+      this.mesh.visible = this._count > 0;
       this._boundsDirty = true;
       this._markDirty(lastSlot);
       if (this._count === 0) {
@@ -100,6 +110,7 @@ namespace gdjs {
     }
 
     flush(): void {
+      this.mesh.count = this._count;
       if (this._dirtyMax < 0) return;
       const attribute = this.mesh.instanceMatrix;
       attribute.clearUpdateRanges();
@@ -128,10 +139,36 @@ namespace gdjs {
       return this._count;
     }
 
+    getOwner(slot: integer): gdjs.InstanceBatchOwner | null {
+      return this._owners[slot] || null;
+    }
+
+    setRenderingEnabled(enabled: boolean): void {
+      this.mesh.visible = enabled && this._count > 0;
+    }
+
+    getMatrixAt(slot: integer): THREE.Matrix4 {
+      this.mesh.getMatrixAt(slot, this._matrix);
+      return this._matrix;
+    }
+
+    getColorAt(slot: integer): THREE.Color {
+      if (this.mesh.instanceColor) {
+        this.mesh.getColorAt(slot, this._color);
+      } else {
+        this._color.setRGB(1, 1, 1);
+      }
+      return this._color;
+    }
+
     dispose(): void {
       this._parent.remove(this.mesh);
       for (const owner of this._owners) {
-        if (owner) owner.setInstanceBatch(null, -1);
+        if (owner) {
+          owner.setInstanceBatch(null, -1);
+          owner.setInstanceBatchKey?.(null);
+          owner.setInstanceBatchCell?.(null);
+        }
       }
       this._owners.length = 0;
       this._count = 0;

@@ -302,6 +302,13 @@ namespace gdjs {
         const info = getThreeRendererInfo(runtimeScene);
         return info ? info.render.triangles : 0;
       };
+
+      export const getInstanceBatchCount = (
+        runtimeScene: RuntimeScene
+      ): float => gdjs.InstanceBatcher.getBatchCountForScene(runtimeScene);
+
+      export const getInstanceCount = (runtimeScene: RuntimeScene): float =>
+        gdjs.InstanceBatcher.getInstanceCountForScene(runtimeScene);
     }
   }
 }
