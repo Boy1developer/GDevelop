@@ -423,7 +423,7 @@ namespace gdjs {
     }
 
     updateInstancingEligibility(): void {
-      const parent = this._boxMesh.parent;
+      const parent = this._boxMesh.parent || this._instanceBatchParent;
       if (gdjs.InstanceBatcher.refreshOwner(parent, this, this._boxMesh)) {
         if (parent) parent.remove(this._boxMesh);
       } else if (!this.getInstanceBatch()) {
