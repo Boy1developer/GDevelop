@@ -62,13 +62,6 @@ module.exports = {
           behaviorContent
             .getOrCreateChild('bodyType')
             .setStringValue(bodyTypeValue);
-          if (
-            bodyTypeValue !== 'Static' &&
-            behaviorContent.getChild('shape').getStringValue().toLowerCase() ===
-              'mesh'
-          ) {
-            behaviorContent.getOrCreateChild('shape').setStringValue('Box');
-          }
           return true;
         }
 
@@ -89,7 +82,8 @@ module.exports = {
         if (propertyName === 'shape') {
           const normalizedValue = newValue.toLowerCase();
           let shapeValue = '';
-          if (normalizedValue === 'box') shapeValue = 'Box';
+          if (normalizedValue === 'auto') shapeValue = 'Auto';
+          else if (normalizedValue === 'box') shapeValue = 'Box';
           else if (normalizedValue === 'capsule') shapeValue = 'Capsule';
           else if (normalizedValue === 'sphere') shapeValue = 'Sphere';
           else if (normalizedValue === 'cylinder') shapeValue = 'Cylinder';
@@ -97,11 +91,6 @@ module.exports = {
           else return false;
 
           behaviorContent.getOrCreateChild('shape').setStringValue(shapeValue);
-          if (shapeValue === 'Mesh') {
-            behaviorContent
-              .getOrCreateChild('bodyType')
-              .setStringValue('Static');
-          }
           return true;
         }
 
@@ -109,6 +98,36 @@ module.exports = {
           behaviorContent
             .getOrCreateChild('meshShapeResourceName')
             .setStringValue(newValue);
+          return true;
+        }
+
+        if (propertyName === 'meshColliderType') {
+          if (
+            ![
+              'Auto',
+              'Triangle Mesh',
+              'Convex Hull',
+              'Convex Decomposition',
+            ].includes(newValue)
+          ) {
+            return false;
+          }
+          behaviorContent
+            .getOrCreateChild('meshColliderType')
+            .setStringValue(newValue);
+          return true;
+        }
+
+        if (
+          propertyName === 'meshColliderSimplifyRatio' ||
+          propertyName === 'meshColliderMaxVertices' ||
+          propertyName === 'meshColliderMaxHulls'
+        ) {
+          const newValueAsNumber = parseFloat(newValue);
+          if (Number.isNaN(newValueAsNumber)) return false;
+          behaviorContent
+            .getOrCreateChild(propertyName)
+            .setDoubleValue(newValueAsNumber);
           return true;
         }
 
@@ -289,10 +308,32 @@ module.exports = {
       behavior.getProperties = function (behaviorContent) {
         const behaviorProperties = new gd.MapStringPropertyDescriptor();
 
+        // Keep defaults for properties added after existing projects were created.
+        if (!behaviorContent.hasChild('meshColliderType')) {
+          behaviorContent.addChild('meshColliderType').setStringValue('Auto');
+        }
+        if (!behaviorContent.hasChild('meshColliderSimplifyRatio')) {
+          behaviorContent
+            .addChild('meshColliderSimplifyRatio')
+            .setDoubleValue(1);
+        }
+        if (!behaviorContent.hasChild('meshColliderMaxVertices')) {
+          behaviorContent
+            .addChild('meshColliderMaxVertices')
+            .setDoubleValue(64);
+        }
+        if (!behaviorContent.hasChild('meshColliderMaxHulls')) {
+          behaviorContent.addChild('meshColliderMaxHulls').setDoubleValue(16);
+        }
+
         // The shape decides which dimensions are meaningful and how they
         // should be labelled, so these properties adapt themselves to it.
         const shape = behaviorContent.getChild('shape').getStringValue();
-        const isBoxShape = shape === 'Box';
+        const meshColliderType = behaviorContent
+          .getChild('meshColliderType')
+          .getStringValue();
+        const bodyType = behaviorContent.getChild('bodyType').getStringValue();
+        const isBoxShape = shape === 'Box' || shape === 'Auto';
         const isMeshShape = shape === 'Mesh';
 
         behaviorProperties
@@ -349,18 +390,94 @@ module.exports = {
           .getOrCreate('shape')
           .setValue(behaviorContent.getChild('shape').getStringValue())
           .setType('Choice')
-          .setLabel(_('Shape'))
+          .setLabel(_('Collider shape'))
           .setDescription(
             _(
-              'The shape used for collisions. It gives their meaning to the dimension properties. A capsule or a cylinder is extended along the axis given by "Shape orientation" and a mesh uses the model given by "Simplified 3D model". Objects giving their own surface, like terrains, always use it and are static.'
+              'The shape used for collisions. Auto uses a model mesh for Model3D objects and a box for other objects. It gives their meaning to the dimension properties. A capsule or a cylinder is extended along the axis given by "Shape orientation" and a mesh uses the model given by "Simplified 3D model". Objects giving their own surface, like terrains, always use it and are static.'
             )
           )
+          .addChoice('Auto', _('Auto'))
           .addChoice('Box', _('Box'))
           .addChoice('Capsule', _('Capsule'))
           .addChoice('Sphere', _('Sphere'))
           .addChoice('Cylinder', _('Cylinder'))
-          .addChoice('Mesh', _('Mesh (works for Static only)'))
+          .addChoice('Mesh', _('Mesh'))
           .setHasImpactOnOtherProperties(true);
+        behaviorProperties
+          .getOrCreate('meshColliderType')
+          .setValue(meshColliderType)
+          .setType('Choice')
+          .setLabel(_('Mesh collider type'))
+          .setDescription(
+            _(
+              'Auto uses a triangle mesh for Static bodies and a convex hull otherwise. Convex Decomposition uses an approximate spatial partition into convex hulls. Jolt requires triangle mesh shapes to be Static, so selecting Triangle Mesh for a Dynamic or Kinematic body safely falls back to a convex hull.'
+            ) +
+              (isMeshShape &&
+              meshColliderType === 'Triangle Mesh' &&
+              bodyType !== 'Static'
+                ? _(' Warning: this body type will use a convex hull instead.')
+                : '')
+          )
+          .addChoice('Auto', _('Auto'))
+          .addChoice('Triangle Mesh', _('Triangle Mesh'))
+          .addChoice('Convex Hull', _('Convex Hull'))
+          .addChoice('Convex Decomposition', _('Convex Decomposition'))
+          .setGroup(_('Mesh collider'))
+          .setHidden(!isMeshShape)
+          .setHasImpactOnOtherProperties(true);
+        behaviorProperties
+          .getOrCreate('meshColliderSimplifyRatio')
+          .setValue(
+            behaviorContent
+              .getChild('meshColliderSimplifyRatio')
+              .getDoubleValue()
+              .toString(10)
+          )
+          .setType('Number')
+          .setLabel(_('Simplify ratio'))
+          .setDescription(
+            _('Vertex sampling ratio used when cooking convex mesh colliders.')
+          )
+          .setGroup(_('Mesh collider'))
+          .setHidden(!isMeshShape || meshColliderType === 'Triangle Mesh');
+        behaviorProperties
+          .getOrCreate('meshColliderMaxVertices')
+          .setValue(
+            behaviorContent
+              .getChild('meshColliderMaxVertices')
+              .getDoubleValue()
+              .toString(10)
+          )
+          .setType('Number')
+          .setLabel(_('Max vertices'))
+          .setDescription(
+            _('Maximum sampled points in each convex hull (8–64).')
+          )
+          .setGroup(_('Mesh collider'))
+          .setHidden(
+            !isMeshShape ||
+              (meshColliderType !== 'Convex Hull' &&
+                meshColliderType !== 'Convex Decomposition')
+          );
+        behaviorProperties
+          .getOrCreate('meshColliderMaxHulls')
+          .setValue(
+            behaviorContent
+              .getChild('meshColliderMaxHulls')
+              .getDoubleValue()
+              .toString(10)
+          )
+          .setType('Number')
+          .setLabel(_('Max hulls'))
+          .setDescription(
+            _(
+              'Maximum number of convex hulls built for a decomposition (1–32).'
+            )
+          )
+          .setGroup(_('Mesh collider'))
+          .setHidden(
+            !isMeshShape || meshColliderType !== 'Convex Decomposition'
+          );
         behaviorProperties
           .getOrCreate('meshShapeResourceName')
           .setValue(
@@ -732,8 +849,12 @@ module.exports = {
         behaviorContent.addChild('bodyType').setStringValue('Dynamic');
         behaviorContent.addChild('bullet').setBoolValue(false);
         behaviorContent.addChild('fixedRotation').setBoolValue(false);
-        behaviorContent.addChild('shape').setStringValue('Box');
+        behaviorContent.addChild('shape').setStringValue('Auto');
         behaviorContent.addChild('meshShapeResourceName').setStringValue('');
+        behaviorContent.addChild('meshColliderType').setStringValue('Auto');
+        behaviorContent.addChild('meshColliderSimplifyRatio').setDoubleValue(1);
+        behaviorContent.addChild('meshColliderMaxVertices').setDoubleValue(64);
+        behaviorContent.addChild('meshColliderMaxHulls').setDoubleValue(16);
         behaviorContent.addChild('shapeOrientation').setStringValue('Z');
         behaviorContent.addChild('shapeDimensionA').setDoubleValue(0);
         behaviorContent.addChild('shapeDimensionB').setDoubleValue(0);
@@ -1000,7 +1121,7 @@ module.exports = {
           'SetBodyType',
           _('Body type'),
           _(
-            'Change the type of the body: static, dynamic or kinematic. For instance, an enemy moved by a pathfinding behavior can be kinematic, and become dynamic to be thrown by an impulse when it is hit. The velocities are kept. Static bodies are in the layers 1 to 4, dynamic and kinematic bodies in the layers 5 to 8: with the default layers (1 and 5), the object collides with the same objects after the change. Nothing is changed while a 3D character or 3D car behavior of the object is activated (it gets back its type from the editor when activated again), and for mesh shapes (only static).'
+            'Change the type of the body: static, dynamic or kinematic. For instance, an enemy moved by a pathfinding behavior can be kinematic, and become dynamic to be thrown by an impulse when it is hit. The velocities are kept. Static bodies are in the layers 1 to 4, dynamic and kinematic bodies in the layers 5 to 8: with the default layers (1 and 5), the object collides with the same objects after the change. Nothing is changed while a 3D character or 3D car behavior of the object is activated (it gets back its type from the editor when activated again). Mesh triangle colliders on non-static bodies automatically use a convex hull instead.'
           ),
           _('Change the body type of _PARAM0_ to _PARAM2_'),
           _('Dynamics'),

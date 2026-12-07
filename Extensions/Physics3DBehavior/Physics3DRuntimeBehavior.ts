@@ -471,6 +471,12 @@ namespace gdjs {
     fixedRotation: boolean;
     _shape: string;
     private meshShapeResourceName: string;
+    meshColliderType: string;
+    meshColliderSimplifyRatio: float;
+    meshColliderMaxVertices: integer;
+    meshColliderMaxHulls: integer;
+    private _meshColliderWarningShown = false;
+    private _pendingShapeSettingsToDestroy: Array<Jolt.ShapeSettings> = [];
     private shapeOrientation: string;
     private shapeDimensionA: float;
     private shapeDimensionB: float;
@@ -591,8 +597,27 @@ namespace gdjs {
       this._initialBodyType = behaviorData.bodyType;
       this.bullet = behaviorData.bullet;
       this.fixedRotation = behaviorData.fixedRotation;
-      this._shape = behaviorData.shape;
+      const requestedShape = behaviorData.shape || 'Auto';
+      this._shape =
+        requestedShape === 'Auto'
+          ? isModel3D(owner)
+            ? 'Mesh'
+            : 'Box'
+          : requestedShape;
       this.meshShapeResourceName = behaviorData.meshShapeResourceName || '';
+      this.meshColliderType = behaviorData.meshColliderType || 'Auto';
+      this.meshColliderSimplifyRatio = Math.max(
+        0.05,
+        Math.min(1, behaviorData.meshColliderSimplifyRatio ?? 1)
+      );
+      this.meshColliderMaxVertices = Math.max(
+        8,
+        Math.min(64, behaviorData.meshColliderMaxVertices ?? 64)
+      );
+      this.meshColliderMaxHulls = Math.max(
+        1,
+        Math.min(32, behaviorData.meshColliderMaxHulls ?? 16)
+      );
       this.shapeOrientation =
         behaviorData.shape === 'Box' ? 'Z' : behaviorData.shapeOrientation;
       this.shapeDimensionA = behaviorData.shapeDimensionA;
@@ -652,6 +677,20 @@ namespace gdjs {
       if (behaviorData.shapeDimensionB !== undefined) {
         this.shapeDimensionB = behaviorData.shapeDimensionB;
         this._needToRecreateShape = true;
+      }
+      if (behaviorData.meshColliderType !== undefined) {
+        this.setMeshColliderType(behaviorData.meshColliderType);
+      }
+      if (behaviorData.meshColliderSimplifyRatio !== undefined) {
+        this.setMeshColliderSimplifyRatio(
+          behaviorData.meshColliderSimplifyRatio
+        );
+      }
+      if (behaviorData.meshColliderMaxVertices !== undefined) {
+        this.setMeshColliderMaxVertices(behaviorData.meshColliderMaxVertices);
+      }
+      if (behaviorData.meshColliderMaxHulls !== undefined) {
+        this.setMeshColliderMaxHulls(behaviorData.meshColliderMaxHulls);
       }
       if (behaviorData.density !== undefined) {
         this.setDensity(behaviorData.density);
@@ -886,41 +925,124 @@ namespace gdjs {
       if (surfaceShape) {
         return surfaceShape;
       }
-      if (
-        this.massCenterOffsetX === 0 &&
-        this.massCenterOffsetY === 0 &&
-        this.massCenterOffsetZ === 0
-      ) {
-        return this.createShapeWithoutMassCenterOffset();
-      }
-      const rotatedShapeSettings =
-        this._createNewShapeSettingsWithoutMassCenterOffset();
-      const shapeScale = this.shapeScale * this._sharedData.worldInvScale;
-      const offsetCenterShapeSettings =
-        new Jolt.OffsetCenterOfMassShapeSettings(
+      try {
+        if (
+          this.massCenterOffsetX === 0 &&
+          this.massCenterOffsetY === 0 &&
+          this.massCenterOffsetZ === 0
+        ) {
+          return this.createShapeWithoutMassCenterOffset();
+        }
+        const rotatedShapeSettings =
+          this._createNewShapeSettingsWithoutMassCenterOffset();
+        const shapeScale = this.shapeScale * this._sharedData.worldInvScale;
+        const offsetCenterShapeSettings =
+          new Jolt.OffsetCenterOfMassShapeSettings(
+            this.getVec3(
+              this.massCenterOffsetX * shapeScale,
+              this.massCenterOffsetY * shapeScale,
+              this.massCenterOffsetZ * shapeScale
+            ),
+            rotatedShapeSettings
+          );
+        try {
+          return this._createShapeFromSettings(offsetCenterShapeSettings);
+        } finally {
+          Jolt.destroy(offsetCenterShapeSettings);
+          Jolt.destroy(rotatedShapeSettings);
+        }
+      } catch (error) {
+        if (this._shape !== 'Mesh') throw error;
+        console.warn(
+          'Physics3D: Failed to create the model mesh collider; using a box collider instead.',
+          error
+        );
+        const width = Math.max(
+          this.owner3D.getWidth() * this._sharedData.worldInvScale,
+          this._sharedData.worldInvScale
+        );
+        const height = Math.max(
+          this.owner3D.getHeight() * this._sharedData.worldInvScale,
+          this._sharedData.worldInvScale
+        );
+        const depth = Math.max(
+          this.owner3D.getDepth() * this._sharedData.worldInvScale,
+          this._sharedData.worldInvScale
+        );
+        const fallbackSettings = new Jolt.BoxShapeSettings(
+          this.getVec3(width / 2, height / 2, depth / 2),
+          0
+        );
+        this._pendingShapeSettingsToDestroy.push(fallbackSettings);
+        this._shapeHalfWidth = width / 2;
+        this._shapeHalfHeight = height / 2;
+        this._shapeHalfDepth = depth / 2;
+        const shapeScale = this.shapeScale * this._sharedData.worldInvScale;
+        const fallbackRotatedSettings = new Jolt.RotatedTranslatedShapeSettings(
+          this.getVec3(
+            this.shapeOffsetX * shapeScale,
+            this.shapeOffsetY * shapeScale,
+            this.shapeOffsetZ * shapeScale
+          ),
+          this.getQuat(0, 0, 0, 1),
+          fallbackSettings
+        );
+        if (
+          this.massCenterOffsetX === 0 &&
+          this.massCenterOffsetY === 0 &&
+          this.massCenterOffsetZ === 0
+        ) {
+          try {
+            return this._createShapeFromSettings(fallbackRotatedSettings);
+          } finally {
+            Jolt.destroy(fallbackRotatedSettings);
+          }
+        }
+        const fallbackOffsetSettings = new Jolt.OffsetCenterOfMassShapeSettings(
           this.getVec3(
             this.massCenterOffsetX * shapeScale,
             this.massCenterOffsetY * shapeScale,
             this.massCenterOffsetZ * shapeScale
           ),
-          rotatedShapeSettings
+          fallbackRotatedSettings
         );
-      const shape = this._createShapeFromSettings(offsetCenterShapeSettings);
-      Jolt.destroy(offsetCenterShapeSettings);
-      Jolt.destroy(rotatedShapeSettings);
-      return shape;
+        try {
+          return this._createShapeFromSettings(fallbackOffsetSettings);
+        } finally {
+          Jolt.destroy(fallbackOffsetSettings);
+          Jolt.destroy(fallbackRotatedSettings);
+        }
+      }
     }
 
     createShapeWithoutMassCenterOffset(): Jolt.Shape {
       const rotatedShapeSettings =
         this._createNewShapeSettingsWithoutMassCenterOffset();
-      const shape = this._createShapeFromSettings(rotatedShapeSettings);
-      Jolt.destroy(rotatedShapeSettings);
-      return shape;
+      try {
+        return this._createShapeFromSettings(rotatedShapeSettings);
+      } finally {
+        Jolt.destroy(rotatedShapeSettings);
+      }
     }
 
     private _createShapeFromSettings(settings: Jolt.ShapeSettings): Jolt.Shape {
-      const result = settings.Create();
+      let result: Jolt.ShapeResult;
+      try {
+        result = settings.Create();
+      } finally {
+        for (
+          let index = this._pendingShapeSettingsToDestroy.length - 1;
+          index >= 0;
+          index--
+        ) {
+          Jolt.destroy(this._pendingShapeSettingsToDestroy[index]);
+        }
+        this._pendingShapeSettingsToDestroy.length = 0;
+      }
+      if (!result.IsValid()) {
+        Jolt.destroy(result);
+        throw new Error('Jolt failed to create a collision shape.');
+      }
       const shape = result.Get();
       shape.AddRef();
       Jolt.destroy(result);
@@ -1028,16 +1150,11 @@ namespace gdjs {
       let shapeSettings: Jolt.ShapeSettings;
       /** This is fine only because no other Quat is used locally. */
       let quat: Jolt.Quat;
-      if (
-        this._shape === 'Mesh' &&
-        this.bodyType === 'Static' &&
-        isModel3D(this.owner)
-      ) {
-        const meshShapeSettings: Array<Jolt.MeshShapeSettings> =
-          gdjs.staticArray(
-            Physics3DRuntimeBehavior.prototype
-              ._createNewShapeSettingsWithoutMassCenterOffset
-          );
+      if (this._shape === 'Mesh' && isModel3D(this.owner)) {
+        const meshShapeSettings: Array<Jolt.ShapeSettings> = gdjs.staticArray(
+          Physics3DRuntimeBehavior.prototype
+            ._createNewShapeSettingsWithoutMassCenterOffset
+        );
         this.getMeshShapeSettings(
           this.owner,
           width,
@@ -1047,8 +1164,12 @@ namespace gdjs {
         );
         if (meshShapeSettings.length === 1) {
           shapeSettings = meshShapeSettings[0];
-        } else {
-          const compoundShapeSettings = new Jolt.StaticCompoundShapeSettings();
+        } else if (meshShapeSettings.length > 1) {
+          const meshColliderType = this._getResolvedMeshColliderType();
+          const compoundShapeSettings =
+            this.bodyType === 'Static' && meshColliderType === 'Triangle Mesh'
+              ? new Jolt.StaticCompoundShapeSettings()
+              : new Jolt.MutableCompoundShapeSettings();
           for (let index = 0; index < meshShapeSettings.length; index++) {
             compoundShapeSettings.AddShapeShapeSettings(
               this.getVec3(0, 0, 0),
@@ -1056,8 +1177,17 @@ namespace gdjs {
               meshShapeSettings[index],
               index
             );
+            this._pendingShapeSettingsToDestroy.push(meshShapeSettings[index]);
           }
           shapeSettings = compoundShapeSettings;
+        } else {
+          shapeSettings = new Jolt.BoxShapeSettings(
+            this.getVec3(width / 2, height / 2, depth / 2),
+            0
+          );
+          this._shapeHalfWidth = width / 2;
+          this._shapeHalfHeight = height / 2;
+          this._shapeHalfDepth = depth / 2;
         }
         meshShapeSettings.length = 0;
         quat = this.getQuat(0, 0, 0, 1);
@@ -1166,7 +1296,7 @@ namespace gdjs {
         convexShapeSettings.mDensity = this.density;
         shapeSettings = convexShapeSettings;
       }
-      return new Jolt.RotatedTranslatedShapeSettings(
+      const rotatedShapeSettings = new Jolt.RotatedTranslatedShapeSettings(
         this.getVec3(
           this.shapeOffsetX * shapeScale,
           this.shapeOffsetY * shapeScale,
@@ -1175,6 +1305,8 @@ namespace gdjs {
         quat,
         shapeSettings
       );
+      this._pendingShapeSettingsToDestroy.push(shapeSettings);
+      return rotatedShapeSettings;
     }
 
     /**
@@ -1507,12 +1639,138 @@ namespace gdjs {
       Jolt.destroy(objectLayerFilter);
     }
 
+    private _getResolvedMeshColliderType(): string {
+      if (this.meshColliderType === 'Auto') {
+        return this.bodyType === 'Static' ? 'Triangle Mesh' : 'Convex Hull';
+      }
+      if (
+        this.meshColliderType === 'Triangle Mesh' &&
+        this.bodyType !== 'Static'
+      ) {
+        if (!this._meshColliderWarningShown) {
+          console.warn(
+            'Physics3D: Triangle Mesh colliders require Static bodies in Jolt. Falling back to Convex Hull.'
+          );
+          this._meshColliderWarningShown = true;
+        }
+        return 'Convex Hull';
+      }
+      return this.meshColliderType;
+    }
+
+    private _appendConvexHullSettings(
+      vertices: number[],
+      meshes: Array<Jolt.ShapeSettings>
+    ): void {
+      if (meshes.length >= this.meshColliderMaxHulls) return;
+      const uniqueVertices: number[] = [];
+      const seenVertices = new Set<string>();
+      for (let index = 0; index < vertices.length; index += 3) {
+        const x = vertices[index];
+        const y = vertices[index + 1];
+        const z = vertices[index + 2];
+        const key = `${x.toFixed(5)},${y.toFixed(5)},${z.toFixed(5)}`;
+        if (seenVertices.has(key)) continue;
+        seenVertices.add(key);
+        uniqueVertices.push(x, y, z);
+      }
+      const vertexCount = uniqueVertices.length / 3;
+      if (vertexCount < 4) return;
+      const targetCount = Math.min(
+        this.meshColliderMaxVertices,
+        vertexCount,
+        Math.max(4, Math.floor(vertexCount * this.meshColliderSimplifyRatio))
+      );
+      const points = new Jolt.ArrayVec3();
+      for (let index = 0; index < targetCount; index++) {
+        const sourceIndex = Math.floor((index * vertexCount) / targetCount);
+        const point = new Jolt.Vec3(
+          uniqueVertices[sourceIndex * 3],
+          uniqueVertices[sourceIndex * 3 + 1],
+          uniqueVertices[sourceIndex * 3 + 2]
+        );
+        points.push_back(point);
+        Jolt.destroy(point);
+      }
+      const shapeSettings = new Jolt.ConvexHullShapeSettings();
+      shapeSettings.mPoints = points;
+      shapeSettings.mDensity = this.density;
+      meshes.push(shapeSettings);
+      Jolt.destroy(points);
+    }
+
+    private _appendDecomposedConvexHullSettings(
+      triangleVertices: number[],
+      meshes: Array<Jolt.ShapeSettings>
+    ): void {
+      const triangleCount = Math.floor(triangleVertices.length / 9);
+      const availableHulls = this.meshColliderMaxHulls - meshes.length;
+      if (triangleCount === 0 || availableHulls <= 0) return;
+
+      const bounds = [
+        [Infinity, -Infinity],
+        [Infinity, -Infinity],
+        [Infinity, -Infinity],
+      ];
+      for (let index = 0; index < triangleVertices.length; index += 3) {
+        for (let axis = 0; axis < 3; axis++) {
+          const value = triangleVertices[index + axis];
+          bounds[axis][0] = Math.min(bounds[axis][0], value);
+          bounds[axis][1] = Math.max(bounds[axis][1], value);
+        }
+      }
+      const axis = [0, 1, 2].reduce((longestAxis, candidateAxis) =>
+        bounds[candidateAxis][1] - bounds[candidateAxis][0] >
+        bounds[longestAxis][1] - bounds[longestAxis][0]
+          ? candidateAxis
+          : longestAxis
+      );
+      const axisRange = bounds[axis][1] - bounds[axis][0];
+      const targetHullCount = Math.min(
+        availableHulls,
+        Math.max(1, Math.ceil(Math.sqrt(triangleCount)))
+      );
+      const hullVertices = Array.from(
+        { length: targetHullCount },
+        () => [] as number[]
+      );
+      for (
+        let triangleIndex = 0;
+        triangleIndex < triangleCount;
+        triangleIndex++
+      ) {
+        const firstVertex = triangleIndex * 9;
+        const center =
+          (triangleVertices[firstVertex + axis] +
+            triangleVertices[firstVertex + 3 + axis] +
+            triangleVertices[firstVertex + 6 + axis]) /
+          3;
+        const hullIndex =
+          axisRange > 0
+            ? Math.min(
+                targetHullCount - 1,
+                Math.floor(
+                  ((center - bounds[axis][0]) / axisRange) * targetHullCount
+                )
+              )
+            : 0;
+        for (let vertexIndex = 0; vertexIndex < 9; vertexIndex++) {
+          hullVertices[hullIndex].push(
+            triangleVertices[firstVertex + vertexIndex]
+          );
+        }
+      }
+      for (const vertices of hullVertices) {
+        this._appendConvexHullSettings(vertices, meshes);
+      }
+    }
+
     private getMeshShapeSettings(
       model3DRuntimeObject: gdjs.Model3DRuntimeObject,
       width: float,
       height: float,
       depth: float,
-      meshes: Array<Jolt.MeshShapeSettings>
+      meshes: Array<Jolt.ShapeSettings>
     ): void {
       const originalModel = this.owner
         .getInstanceContainer()
@@ -1523,6 +1781,7 @@ namespace gdjs {
             model3DRuntimeObject._modelResourceName ||
             ''
         );
+      if (!originalModel?.scene) return;
 
       const modelInCube = new THREE.Group();
       modelInCube.rotation.order = 'ZYX';
@@ -1546,29 +1805,61 @@ namespace gdjs {
         object.isFlippedY() ? -height : height,
         object.isFlippedZ() ? -depth : depth
       );
-
       threeObject.updateMatrixWorld();
 
-      // For indexed triangles
+      const colliderType = this._getResolvedMeshColliderType();
       const vector3 = new THREE.Vector3();
       const float3 = new Jolt.Float3(0, 0, 0);
       const vertexList = new Jolt.VertexList();
       const indexedTriangle = new Jolt.IndexedTriangle();
       const indexedTriangleList = new Jolt.IndexedTriangleList();
       const physicsMaterialList = new Jolt.PhysicsMaterialList();
-
-      // For non-indexed triangles
       const triangleList = new Jolt.TriangleList();
       const a = new Jolt.Vec3();
       const b = new Jolt.Vec3();
       const c = new Jolt.Vec3();
+      const combinedHullVertices: number[] = [];
 
       threeObject.traverse((object3d) => {
         const mesh = object3d as THREE.Mesh;
-        if (!mesh.isMesh) {
+        if (!mesh.isMesh) return;
+        const positionAttribute = mesh.geometry.getAttribute('position');
+        if (!positionAttribute || positionAttribute.count < 3) return;
+
+        if (colliderType !== 'Triangle Mesh') {
+          if (colliderType === 'Convex Hull') {
+            for (let index = 0; index < positionAttribute.count; index++) {
+              vector3.fromBufferAttribute(positionAttribute, index);
+              object3d.localToWorld(vector3);
+              combinedHullVertices.push(vector3.x, vector3.y, vector3.z);
+            }
+          } else {
+            const triangleVertices: number[] = [];
+            const index = mesh.geometry.getIndex();
+            const vertexCount = index ? index.count : positionAttribute.count;
+            for (
+              let vertexIndex = 0;
+              vertexIndex + 2 < vertexCount;
+              vertexIndex += 3
+            ) {
+              for (
+                let triangleVertex = 0;
+                triangleVertex < 3;
+                triangleVertex++
+              ) {
+                const sourceIndex = index
+                  ? index.getX(vertexIndex + triangleVertex)
+                  : vertexIndex + triangleVertex;
+                vector3.fromBufferAttribute(positionAttribute, sourceIndex);
+                object3d.localToWorld(vector3);
+                triangleVertices.push(vector3.x, vector3.y, vector3.z);
+              }
+            }
+            this._appendDecomposedConvexHullSettings(triangleVertices, meshes);
+          }
           return;
         }
-        const positionAttribute = mesh.geometry.getAttribute('position');
+
         object3d.getWorldScale(vector3);
         const shouldTrianglesBeFlipped = vector3.x * vector3.y * vector3.z < 0;
         const index = mesh.geometry.getIndex();
@@ -1580,11 +1871,10 @@ namespace gdjs {
             float3.x = vector3.x;
             float3.y = vector3.y;
             float3.z = vector3.z;
-            // The list create a copy of the Float3.
             vertexList.push_back(float3);
           }
           indexedTriangleList.clear();
-          for (let i = 0; i < index.count; i += 3) {
+          for (let i = 0; i + 2 < index.count; i += 3) {
             indexedTriangle.set_mIdx(
               0,
               index.getX(shouldTrianglesBeFlipped ? i + 1 : i)
@@ -1594,11 +1884,8 @@ namespace gdjs {
               index.getX(shouldTrianglesBeFlipped ? i : i + 1)
             );
             indexedTriangle.set_mIdx(2, index.getX(i + 2));
-            // The list create a copy of the IndexedTriangle.
             indexedTriangleList.push_back(indexedTriangle);
           }
-          // Parameters passed to `MeshShapeSettings` are copied,
-          // we need to destroy them later when unused.
           meshes.push(
             new Jolt.MeshShapeSettings(
               vertexList,
@@ -1608,40 +1895,36 @@ namespace gdjs {
           );
         } else {
           triangleList.clear();
-          for (let i = 0; i < positionAttribute.count; i += 3) {
+          for (let i = 0; i + 2 < positionAttribute.count; i += 3) {
             vector3.fromBufferAttribute(positionAttribute, i);
             object3d.localToWorld(vector3);
             a.Set(vector3.x, vector3.y, vector3.z);
-
             vector3.fromBufferAttribute(positionAttribute, i + 1);
             object3d.localToWorld(vector3);
             b.Set(vector3.x, vector3.y, vector3.z);
-
             vector3.fromBufferAttribute(positionAttribute, i + 2);
             object3d.localToWorld(vector3);
             c.Set(vector3.x, vector3.y, vector3.z);
-
-            // The triangle's setter is not easy to use so we create new instances.
             const triangle = new Jolt.Triangle(
               shouldTrianglesBeFlipped ? b : a,
               shouldTrianglesBeFlipped ? a : b,
               c
             );
-            // The list create a copy of the Triangle.
             triangleList.push_back(triangle);
             Jolt.destroy(triangle);
           }
-          // `MeshShapeSettings` creates a copy when it indexes the triangle,
-          // we need to destroy them.
           meshes.push(new Jolt.MeshShapeSettings(triangleList));
         }
       });
+
+      if (colliderType === 'Convex Hull') {
+        this._appendConvexHullSettings(combinedHullVertices, meshes);
+      }
       Jolt.destroy(float3);
       Jolt.destroy(vertexList);
       Jolt.destroy(indexedTriangle);
       Jolt.destroy(indexedTriangleList);
       Jolt.destroy(physicsMaterialList);
-
       Jolt.destroy(triangleList);
       Jolt.destroy(a);
       Jolt.destroy(b);
@@ -1677,6 +1960,42 @@ namespace gdjs {
 
     getShapeScale(): float {
       return this.shapeScale;
+    }
+
+    setMeshColliderType(meshColliderType: string): void {
+      if (
+        meshColliderType !== 'Auto' &&
+        meshColliderType !== 'Triangle Mesh' &&
+        meshColliderType !== 'Convex Hull' &&
+        meshColliderType !== 'Convex Decomposition'
+      ) {
+        return;
+      }
+      if (this.meshColliderType === meshColliderType) return;
+      this.meshColliderType = meshColliderType;
+      this._meshColliderWarningShown = false;
+      this._needToRecreateShape = true;
+    }
+
+    setMeshColliderSimplifyRatio(ratio: float): void {
+      const normalizedRatio = Math.max(0.05, Math.min(1, ratio));
+      if (this.meshColliderSimplifyRatio === normalizedRatio) return;
+      this.meshColliderSimplifyRatio = normalizedRatio;
+      this._needToRecreateShape = true;
+    }
+
+    setMeshColliderMaxVertices(maxVertices: integer): void {
+      const normalizedMaxVertices = Math.max(8, Math.min(64, maxVertices));
+      if (this.meshColliderMaxVertices === normalizedMaxVertices) return;
+      this.meshColliderMaxVertices = normalizedMaxVertices;
+      this._needToRecreateShape = true;
+    }
+
+    setMeshColliderMaxHulls(maxHulls: integer): void {
+      const normalizedMaxHulls = Math.max(1, Math.min(32, maxHulls));
+      if (this.meshColliderMaxHulls === normalizedMaxHulls) return;
+      this.meshColliderMaxHulls = normalizedMaxHulls;
+      this._needToRecreateShape = true;
     }
 
     setShapeScale(shapeScale: float): void {
@@ -2005,7 +2324,7 @@ namespace gdjs {
      * with the same objects after the change.
      *
      * Nothing is changed while another behavior handles the body (an activated
-     * 3D character or 3D car), and for mesh shapes, which can only be static.
+     * 3D character or 3D car). Non-static mesh triangle colliders fall back to a convex hull.
      */
     setBodyType(bodyType: string): void {
       if (
@@ -2021,9 +2340,6 @@ namespace gdjs {
       if (
         this._bodyHandlingBehaviors.some((behavior) => behavior.activated())
       ) {
-        return;
-      }
-      if (this._shape === 'Mesh' && bodyType !== 'Static') {
         return;
       }
       this.bodyType = bodyType;
